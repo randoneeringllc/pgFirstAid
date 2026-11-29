@@ -4,8 +4,20 @@
     "Edit this file; regenerate with `python tools/generate_cve_sql.py`."
   ],
   "version": 1,
-  "last_reviewed": "2026-11-04",
+  "last_reviewed": "2026-11-29",
   "bugs": [
+    {
+      "issue_id": "PG15-3f82c47b5",
+      "summary": "WAL sender can access freed memory.",
+      "doc_link": "https://www.postgresql.org/docs/release/15.20/",
+      "fixed_in_minor": 20
+    },
+    {
+      "issue_id": "PG15-fc56f1663",
+      "summary": "Describing a FETCH statement after its cursor is gone can crash the backend.",
+      "doc_link": "https://www.postgresql.org/docs/release/15.20/",
+      "fixed_in_minor": 20
+    },
     {
       "issue_id": "PG15-025228104",
       "summary": "Fix crash after out-of-memory failure partway through creation of a cache entry for a text search dictionary (Tom Lane) §",
@@ -83,6 +95,18 @@
       "summary": "INSERT ... ON CONFLICT can fail to enforce unique-constraint visibility checks in some MVCC edge cases",
       "doc_link": "https://www.postgresql.org/docs/release/15.1/",
       "fixed_in_minor": 1
+    },
+    {
+      "issue_id": "PG16-078110c00",
+      "summary": "WAL sender can access freed memory.",
+      "doc_link": "https://www.postgresql.org/docs/release/16.16/",
+      "fixed_in_minor": 16
+    },
+    {
+      "issue_id": "PG16-caa19f80d",
+      "summary": "Describing a FETCH statement after its cursor is gone can crash the backend.",
+      "doc_link": "https://www.postgresql.org/docs/release/16.16/",
+      "fixed_in_minor": 16
     },
     {
       "issue_id": "PG16-18955d412",
@@ -163,6 +187,24 @@
       "fixed_in_minor": 2
     },
     {
+      "issue_id": "PG17-2affc1964",
+      "summary": "Describing a FETCH statement after its cursor is gone can crash the backend.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
+      "issue_id": "PG17-39173a9bd",
+      "summary": "WAL sender can access freed memory.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
+      "issue_id": "PG17-ecb43083f",
+      "summary": "An incremental backup can incorrectly accept a base backup from a divergent timeline.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
       "issue_id": "PG17-12a620686",
       "summary": "Fix buffer overrun with long time zone abbreviation in to_char() (Tom Lane) §",
       "doc_link": "https://www.postgresql.org/docs/release/17.11/",
@@ -233,6 +275,24 @@
       "summary": "COPY FROM routing into partitioned tables can drop rows under concurrent partition attach",
       "doc_link": "https://www.postgresql.org/docs/release/17.1/",
       "fixed_in_minor": 1
+    },
+    {
+      "issue_id": "PG18-2afbad0ce",
+      "summary": "An incremental backup can incorrectly accept a base backup from a divergent timeline.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
+    },
+    {
+      "issue_id": "PG18-95f6bfb51",
+      "summary": "Describing a FETCH statement after its cursor is gone can crash the backend.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
+    },
+    {
+      "issue_id": "PG18-d21a3e1fe",
+      "summary": "WAL sender can access freed memory.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
     },
     {
       "issue_id": "PG18-020426268",
