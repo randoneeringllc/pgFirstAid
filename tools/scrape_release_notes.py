@@ -84,10 +84,10 @@ HIGH_KEYWORDS = (
     "leaks data",
     "data leak",
     "discloses",
+    "could result in",
 )
 
 MEDIUM_KEYWORDS = (
-    "could result in",
     "leaks memory",
     "memory leak",
     "replication",
@@ -231,11 +231,20 @@ _CVE_ATTRIBUTION_RE = re.compile(r"\((CVE-\d{4}-\d{4,7})\)")
 _ISSUE_MAJOR_RE = re.compile(r"^PG(\d+)-")
 
 
+# Release notes use the same parentheses for credits and technical qualifiers.
+# Keep unfamiliar text rather than risk merging distinct fixes.
+_KNOWN_CREDITS = frozenset({
+    "Andrey Chernyy", "Andrey Rachitskiy", "Anthropic OSS program", "Ayush Tiwari",
+    "Heikki Linnakangas", "Kirill Reshke", "Masahiko Sawada", "Michael Paquier",
+    "Richard Guo", "Robert Haas", "Sami Imseih", "Tom Lane", "Tomas Vondra",
+    "Xing Guo", "Yuelin Wang", "Álvaro Herrera",
+})
+
+
 def _clean_summary(summary: str) -> str:
     text = _WHITESPACE_RE.sub(" ", unescape(summary)).rstrip(" §").strip()
-    # A space separates the release-note credit from the title, unlike fn(args).
-    credit = re.search(r"\s+\(([\w .'’,\-]+)\)$", text)
-    if credit and credit[1][0].isupper() and not credit[1].isupper():
+    credit = re.search(r"\s+\(([^()]+)\)$", text)
+    if credit and all(name.strip() in _KNOWN_CREDITS for name in credit[1].split(",")):
         return text[:credit.start()]
     return text
 

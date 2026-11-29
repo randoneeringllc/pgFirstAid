@@ -82,6 +82,16 @@ class ParseReleasePageTests(unittest.TestCase):
                 self.assertEqual(entry["summary"], "Fix ts_rank_cd()")
                 self.assertEqual(entry["issue_id"], "PG17-a1b2c3d4e")
 
+    def test_security_consequence_remains_high(self) -> None:
+        self.assertEqual(scout._classify("Bug could result in privilege escalation"), "high")
+
+    def test_platform_qualifier_survives_parsing_and_deduplication(self) -> None:
+        title = "Fix startup behavior (Windows)"
+        page = f'<li class="listitem"><p>{title} §</p></li>'
+        entry, = scout.parse_release_page(page, major="17", minor="12", doc_link="x/")
+        self.assertEqual(entry["summary"], title)
+        self.assertNotEqual(scout._norm_summary(title), scout._norm_summary("Fix startup behavior"))
+
     def test_generic_memory_leaks_rank_below_crashes(self) -> None:
         for summary in ("Fix small memory leak", "Fix path that leaks memory"):
             self.assertEqual(scout._classify(summary), "medium")
