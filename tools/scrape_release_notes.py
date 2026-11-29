@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from html import unescape
 import json
 import os
 import re
@@ -83,12 +84,12 @@ HIGH_KEYWORDS = (
     "leaks data",
     "data leak",
     "discloses",
-    "leaks memory",
-    "memory leak",
-    "could result in",
 )
 
 MEDIUM_KEYWORDS = (
+    "could result in",
+    "leaks memory",
+    "memory leak",
     "replication",
     "replica",
     "standby",
@@ -230,9 +231,17 @@ _CVE_ATTRIBUTION_RE = re.compile(r"\((CVE-\d{4}-\d{4,7})\)")
 _ISSUE_MAJOR_RE = re.compile(r"^PG(\d+)-")
 
 
+def _clean_summary(summary: str) -> str:
+    text = _WHITESPACE_RE.sub(" ", unescape(summary)).rstrip(" §").strip()
+    # A space separates the release-note credit from the title, unlike fn(args).
+    credit = re.search(r"\s+\(([\w .'’,\-]+)\)$", text)
+    if credit and credit[1][0].isupper() and not credit[1].isupper():
+        return text[:credit.start()]
+    return text
+
+
 def _norm_summary(summary: str) -> str:
-    text = summary.strip().rstrip("§")
-    return _WHITESPACE_RE.sub(" ", text).strip().lower()
+    return _clean_summary(summary).lower()
 
 
 def _strip_tags(html_text: str) -> str:
@@ -260,11 +269,7 @@ def parse_release_page(html: str, *, major: str, minor: str, doc_link: str) -> l
         first_p = _FIRST_P_RE.search(body)
         if not first_p:
             continue
-        summary = _strip_tags(first_p.group(1))
-        if not summary:
-            continue
-        # Trim "(Author Name)" off the end so the proposed summary reads cleanly.
-        summary = re.sub(r"\s*\([A-Z][\w .'-]*(?:,\s*[A-Z][\w .'-]*)*\)\s*$", "", summary)
+        summary = _clean_summary(_strip_tags(first_p.group(1)))
         if not summary:
             continue
 

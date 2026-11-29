@@ -71,11 +71,21 @@ class ParseReleasePageTests(unittest.TestCase):
                                 f"author not stripped: {entry['summary']!r}")
 
     def test_strips_trailing_section_marker(self) -> None:
-        entries = scout.parse_release_page(self.html, major="17", minor="11", doc_link="x/")
-        for entry in entries:
-            # The section anchor at the end (from postgr.es/c/<hash>) is HTML,
-            # but if our _strip_tags missed it the text would contain it.
-            self.assertNotIn("sec.", entry["summary"])
+        for marker in ("§", "&sect;", "&#167;"):
+            with self.subTest(marker=marker):
+                page = (
+                    '<li class="listitem"><p>Fix ts_rank_cd() (Álvaro Herrera) '
+                    f'<a href="https://postgr.es/c/a1b2c3d4e">{marker}</a> '
+                    f'{marker}</p></li>'
+                )
+                entry, = scout.parse_release_page(page, major="17", minor="12", doc_link="x/")
+                self.assertEqual(entry["summary"], "Fix ts_rank_cd()")
+                self.assertEqual(entry["issue_id"], "PG17-a1b2c3d4e")
+
+    def test_generic_memory_leaks_rank_below_crashes(self) -> None:
+        for summary in ("Fix small memory leak", "Fix path that leaks memory"):
+            self.assertEqual(scout._classify(summary), "medium")
+            self.assertEqual(scout._classify(f"{summary} causing a crash"), "high")
 
     def test_stable_id_uses_commit_hash(self) -> None:
         entries = scout.parse_release_page(self.html, major="17", minor="11", doc_link="x/")
