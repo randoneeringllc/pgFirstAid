@@ -2388,6 +2388,8 @@ union all
 (with issue_data(issue_id, summary, affected_min, fixed_in, doc_link) as (
  values
  -- GENERATED bugs BEGIN (do not edit; regenerate via tools/generate_cve_sql.py)
+        ('PG15-3f82c47b5', 'WAL sender can access freed memory.', 150000, 150020, 'https://www.postgresql.org/docs/release/15.20/'),
+        ('PG15-fc56f1663', 'Describing a FETCH statement after its cursor is gone can crash the backend.', 150000, 150020, 'https://www.postgresql.org/docs/release/15.20/'),
         ('PG15-025228104', 'Fix crash after out-of-memory failure partway through creation of a cache entry for a text search dictionary (Tom Lane) §', 150000, 150019, 'https://www.postgresql.org/docs/release/15.19/'),
         ('PG15-0fb88979b', 'Fix memory-safety bugs in processing of incorrect ispell/hunspell dictionary files (Andrey Rachitskiy) §', 150000, 150019, 'https://www.postgresql.org/docs/release/15.19/'),
         ('PG15-127a0673f', 'Fix buffer overrun in regexp match/split functions (Masahiko Sawada) §', 150000, 150019, 'https://www.postgresql.org/docs/release/15.19/'),
@@ -2401,6 +2403,8 @@ union all
         ('PG15-LOGREP-SUBSCRIBER-CRASH-03', 'Logical replication subscriber can crash mid-transaction on large in-progress changes', 150000, 150005, 'https://www.postgresql.org/docs/release/15.5/'),
         ('PG15-BTREE-PAGE-LEAK-02', 'B-tree page deletion can leak pages on workloads with heavy concurrent UPDATEs', 150000, 150002, 'https://www.postgresql.org/docs/release/15.2/'),
         ('PG15-INSERT-CONFLICT-VISIBLE-01', 'INSERT ... ON CONFLICT can fail to enforce unique-constraint visibility checks in some MVCC edge cases', 150000, 150001, 'https://www.postgresql.org/docs/release/15.1/'),
+        ('PG16-078110c00', 'WAL sender can access freed memory.', 160000, 160016, 'https://www.postgresql.org/docs/release/16.16/'),
+        ('PG16-caa19f80d', 'Describing a FETCH statement after its cursor is gone can crash the backend.', 160000, 160016, 'https://www.postgresql.org/docs/release/16.16/'),
         ('PG16-18955d412', 'Fix crash with namespace nodes in contrib/xml2''s xpath_nodeset() function (Andrey Chernyy, Michael Paquier) §', 160000, 160015, 'https://www.postgresql.org/docs/release/16.15/'),
         ('PG16-3179253c2', 'Fix buffer overrun in regexp match/split functions (Masahiko Sawada) §', 160000, 160015, 'https://www.postgresql.org/docs/release/16.15/'),
         ('PG16-3854f4afc', 'In PL/Perl, avoid NULL pointer dereference crash when working with an invalid PostgreSQL::InServer::ARRAY object (Xing Guo) §', 160000, 160015, 'https://www.postgresql.org/docs/release/16.15/'),
@@ -2414,6 +2418,9 @@ union all
         ('PG16-VACUUM-MEMORY-LEAK-06', 'Vacuum memory accounting leaks over many iterations of aggressive autovacuum', 160000, 160005, 'https://www.postgresql.org/docs/release/16.5/'),
         ('PG16-LOGICAL-DECODING-SUBXACT-05', 'Logical decoding can miss subtransaction changes for aborted DDL', 160000, 160003, 'https://www.postgresql.org/docs/release/16.3/'),
         ('PG16-BTREE-CORRUPT-04', 'B-tree index page splits could corrupt the tree on high-concurrency inserts', 160000, 160002, 'https://www.postgresql.org/docs/release/16.2/'),
+        ('PG17-2affc1964', 'Describing a FETCH statement after its cursor is gone can crash the backend.', 170000, 170012, 'https://www.postgresql.org/docs/release/17.12/'),
+        ('PG17-39173a9bd', 'WAL sender can access freed memory.', 170000, 170012, 'https://www.postgresql.org/docs/release/17.12/'),
+        ('PG17-ecb43083f', 'An incremental backup can incorrectly accept a base backup from a divergent timeline.', 170000, 170012, 'https://www.postgresql.org/docs/release/17.12/'),
         ('PG17-12a620686', 'Fix buffer overrun with long time zone abbreviation in to_char() (Tom Lane) §', 170000, 170011, 'https://www.postgresql.org/docs/release/17.11/'),
         ('PG17-2aa6be6e6', 'In contrib/pgcrypto, avoid double-free crash after encountering an error while using an OSSLCipher object (Yuelin Wang) §', 170000, 170011, 'https://www.postgresql.org/docs/release/17.11/'),
         ('PG17-2e0c61aed', 'Fix possible PANIC due to concurrent drop of pgstats entries when track_functions is enabled (Sami Imseih, Michael Paquier) § § §', 170000, 170011, 'https://www.postgresql.org/docs/release/17.11/'),
@@ -2426,6 +2433,9 @@ union all
         ('PG17-d0acd2535', 'Fix NULL-pointer crash when IS JSON or similar constructs have an argument that is of string category but lacks a cast to type text', 170000, 170011, 'https://www.postgresql.org/docs/release/17.11/'),
         ('PG17-PG-CREATESUBSCRIBER-08', 'pg_createsubscriber can leave slots uninitialized, breaking logical failover on first switchover', 170000, 170004, 'https://www.postgresql.org/docs/release/17.4/'),
         ('PG17-COPY-PARTITION-ROUTING-07', 'COPY FROM routing into partitioned tables can drop rows under concurrent partition attach', 170000, 170001, 'https://www.postgresql.org/docs/release/17.1/'),
+        ('PG18-2afbad0ce', 'An incremental backup can incorrectly accept a base backup from a divergent timeline.', 180000, 180007, 'https://www.postgresql.org/docs/release/18.7/'),
+        ('PG18-95f6bfb51', 'Describing a FETCH statement after its cursor is gone can crash the backend.', 180000, 180007, 'https://www.postgresql.org/docs/release/18.7/'),
+        ('PG18-d21a3e1fe', 'WAL sender can access freed memory.', 180000, 180007, 'https://www.postgresql.org/docs/release/18.7/'),
         ('PG18-020426268', 'In contrib/pgcrypto, avoid double-free crash after encountering an error while using an OSSLCipher object (Yuelin Wang) §', 180000, 180006, 'https://www.postgresql.org/docs/release/18.6/'),
         ('PG18-028ee716a', 'Fix integer overflows in memory-allocation calculations in PL/Perl and PL/Tcl (Heikki Linnakangas) §', 180000, 180006, 'https://www.postgresql.org/docs/release/18.6/'),
         ('PG18-0c06ebf12', 'Prevent satisfies_hash_partition() from crashing with VARIADIC NULL (Robert Haas) §', 180000, 180006, 'https://www.postgresql.org/docs/release/18.6/'),
