@@ -232,7 +232,9 @@ _ISSUE_MAJOR_RE = re.compile(r"^PG(\d+)-")
 
 
 # Release notes use the same parentheses for credits and technical qualifiers.
-# Keep unfamiliar text rather than risk merging distinct fixes.
+# Keep the whole parenthetical if any credit is unknown: a qualifier such as
+# (Windows) can distinguish two fixes. To strip a new credit, confirm it in the
+# upstream release notes and add its exact name here, one entry per contributor.
 _KNOWN_CREDITS = frozenset({
     "Andrey Chernyy", "Andrey Rachitskiy", "Anthropic OSS program", "Ayush Tiwari",
     "Heikki Linnakangas", "Kirill Reshke", "Masahiko Sawada", "Michael Paquier",
