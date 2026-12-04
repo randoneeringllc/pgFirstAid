@@ -1,11 +1,26 @@
 {
   "_comment": [
     "Curated, hand-picked release-note bugs for pgFirstAid.",
-    "Edit this file; regenerate with `python tools/generate_cve_sql.py`."
+    "Edit this file; regenerate with `python tools/generate_cve_sql.py`.",
+    "Keep the original scout ID in source_issue_id when renaming and rewording a proposal."
   ],
   "version": 1,
-  "last_reviewed": "2026-11-29",
+  "last_reviewed": "2026-12-04",
   "bugs": [
+    {
+      "issue_id": "PG15-MEMOIZE-WRONG-RESULTS-10",
+      "source_issue_id": "PG15-a7a2cab57",
+      "summary": "Memoize plans can return wrong results when a cache key contains an expression with a parameter.",
+      "doc_link": "https://www.postgresql.org/docs/release/15.20/",
+      "fixed_in_minor": 20
+    },
+    {
+      "issue_id": "PG15-PGOUTPUT-MISSING-OPTION-CRASH-13",
+      "source_issue_id": "PG15-c6cb792e8",
+      "summary": "The pgoutput logical replication sender can crash when an option value is missing.",
+      "doc_link": "https://www.postgresql.org/docs/release/15.20/",
+      "fixed_in_minor": 20
+    },
     {
       "issue_id": "PG15-3f82c47b5",
       "summary": "WAL sender can access freed memory.",
@@ -95,6 +110,20 @@
       "summary": "INSERT ... ON CONFLICT can fail to enforce unique-constraint visibility checks in some MVCC edge cases",
       "doc_link": "https://www.postgresql.org/docs/release/15.1/",
       "fixed_in_minor": 1
+    },
+    {
+      "issue_id": "PG16-MEMOIZE-WRONG-RESULTS-10",
+      "source_issue_id": "PG16-b5ad785be",
+      "summary": "Memoize plans can return wrong results when a cache key contains an expression with a parameter.",
+      "doc_link": "https://www.postgresql.org/docs/release/16.16/",
+      "fixed_in_minor": 16
+    },
+    {
+      "issue_id": "PG16-PGOUTPUT-MISSING-OPTION-CRASH-13",
+      "source_issue_id": "PG16-e8191e13f",
+      "summary": "The pgoutput logical replication sender can crash when an option value is missing.",
+      "doc_link": "https://www.postgresql.org/docs/release/16.16/",
+      "fixed_in_minor": 16
     },
     {
       "issue_id": "PG16-078110c00",
@@ -187,6 +216,28 @@
       "fixed_in_minor": 2
     },
     {
+      "issue_id": "PG17-MEMOIZE-WRONG-RESULTS-10",
+      "source_issue_id": "PG17-d6f60a031",
+      "summary": "Memoize plans can return wrong results when a cache key contains an expression with a parameter.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
+      "issue_id": "PG17-INCR-BACKUP-STALE-VISIBILITY-MAP-11",
+      "source_issue_id": "PG17-0733c7219",
+      "summary": "Incremental backups can restore stale visibility maps and corrupt data after VACUUM truncates a table when data checksums and wal_log_hints are both disabled.",
+      "post_upgrade_action": "If you use incremental backups and have not taken a new full backup since upgrading to a fixed release, take a new full backup and use it as the basis for subsequent incremental backups.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
+      "issue_id": "PG17-PGOUTPUT-MISSING-OPTION-CRASH-13",
+      "source_issue_id": "PG17-c3ef3f228",
+      "summary": "The pgoutput logical replication sender can crash when an option value is missing.",
+      "doc_link": "https://www.postgresql.org/docs/release/17.12/",
+      "fixed_in_minor": 12
+    },
+    {
       "issue_id": "PG17-2affc1964",
       "summary": "Describing a FETCH statement after its cursor is gone can crash the backend.",
       "doc_link": "https://www.postgresql.org/docs/release/17.12/",
@@ -275,6 +326,35 @@
       "summary": "COPY FROM routing into partitioned tables can drop rows under concurrent partition attach",
       "doc_link": "https://www.postgresql.org/docs/release/17.1/",
       "fixed_in_minor": 1
+    },
+    {
+      "issue_id": "PG18-MEMOIZE-WRONG-RESULTS-10",
+      "source_issue_id": "PG18-dbe6cf558",
+      "summary": "Memoize plans can return wrong results when a cache key contains an expression with a parameter.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
+    },
+    {
+      "issue_id": "PG18-INCR-BACKUP-STALE-VISIBILITY-MAP-11",
+      "source_issue_id": "PG18-41b4b8e8b",
+      "summary": "Incremental backups can restore stale visibility maps and corrupt data after VACUUM truncates a table when data checksums and wal_log_hints are both disabled.",
+      "post_upgrade_action": "If you use incremental backups and have not taken a new full backup since upgrading to a fixed release, take a new full backup and use it as the basis for subsequent incremental backups.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
+    },
+    {
+      "issue_id": "PG18-POSTMASTER-CRASH-RECOVERY-HANG-12",
+      "source_issue_id": "PG18-6a1759a02",
+      "summary": "The postmaster can hang instead of exiting if the startup process crashes during crash recovery.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
+    },
+    {
+      "issue_id": "PG18-PGOUTPUT-MISSING-OPTION-CRASH-13",
+      "source_issue_id": "PG18-6437d9774",
+      "summary": "The pgoutput logical replication sender can crash when an option value is missing.",
+      "doc_link": "https://www.postgresql.org/docs/release/18.7/",
+      "fixed_in_minor": 7
     },
     {
       "issue_id": "PG18-2afbad0ce",
