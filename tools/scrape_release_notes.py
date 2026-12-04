@@ -309,6 +309,15 @@ def parse_release_page(html: str, *, major: str, minor: str, doc_link: str) -> l
 
 # ---------- Filtering ----------
 
+def _known_issue_ids(entries: list[dict]) -> set[str]:
+    return {
+        row[key]
+        for row in entries
+        for key in ("issue_id", "source_issue_id")
+        if row.get(key)
+    }
+
+
 def filter_proposed(
     entries: list[dict],
     existing: list[dict],
@@ -320,8 +329,7 @@ def filter_proposed(
 ) -> list[dict]:
     """Reduce scraped listitems to a human-reviewable proposal set.
 
-    - Skip existing entries (matched by issue_id or (summary, major), the
-      latter catches entries whose IDs were renamed during curation).
+    - Skip fixes matching a catalog ID, original source ID, or (summary, major).
     - Skip items whose CVE attribution is already curated in data/cves.json.
     - Keep only entries whose severity is >= min_severity.
     - Limit to N entries per major, highest severity first.
@@ -329,7 +337,7 @@ def filter_proposed(
     sev_rank = {"low": 0, "medium": 1, "high": 2}
     threshold = sev_rank[min_severity]
 
-    existing_ids = {row["issue_id"] for row in existing}
+    existing_ids = _known_issue_ids(existing)
     existing_keys = {
         (_norm_summary(row["summary"]), m.group(1))
         for row in existing
@@ -405,14 +413,14 @@ def merge_into_data(proposed: list[dict]) -> None:
     """Patch data/known_bugs.json in place with the proposed additions."""
     doc = json.loads(BUGS_JSON.read_text())
     doc.setdefault("bugs", [])
-    by_id = {row["issue_id"]: row for row in doc["bugs"]}
+    existing_ids = _known_issue_ids(doc["bugs"])
     existing_keys = {
         (_norm_summary(row["summary"]), m.group(1))
         for row in doc["bugs"]
         if row.get("summary") and (m := _ISSUE_MAJOR_RE.match(row["issue_id"]))
     }
     for row in to_json_format(proposed):
-        if row["issue_id"] in by_id:
+        if row["issue_id"] in existing_ids:
             continue
         m = _ISSUE_MAJOR_RE.match(row["issue_id"])
         if m and (_norm_summary(row["summary"]), m.group(1)) in existing_keys:

@@ -200,6 +200,16 @@ class FilterProposedTests(unittest.TestCase):
         ids = {e["issue_id"] for e in out}
         self.assertEqual(ids, {"PG15-OTHER"})
 
+    def test_dedupes_reworded_advisory_by_source_issue_id(self) -> None:
+        entries = self._entries([("PG15-a7a2cab57", "high"), ("PG15-OTHER", "high")])
+        existing = [{
+            "issue_id": "PG15-MEMOIZE-WRONG-RESULTS-10",
+            "summary": "Curator wording differs from the release notes.",
+            "source_issue_id": "PG15-a7a2cab57",
+        }]
+        out = scout.filter_proposed(entries, existing, majors=["15"])
+        self.assertEqual([entry["issue_id"] for entry in out], ["PG15-OTHER"])
+
     def test_summary_dedup_is_major_scoped(self) -> None:
         # Same summary under a different major is new coverage, keep it.
         all_entries = self._entries([("PG16-NEW-ID", "high")])
@@ -293,6 +303,7 @@ class MergeIntoDataTests(unittest.TestCase):
             data_path.write_text(json.dumps({
                 "version": 1, "last_reviewed": "2026-01-01",
                 "bugs": [{"issue_id": "PG15-KEEP", "summary": "kept",
+                          "source_issue_id": "PG15-ORIGINAL",
                           "doc_link": "https://x", "fixed_in_minor": 1}],
             }))
             original_path = scout.BUGS_JSON
@@ -300,6 +311,9 @@ class MergeIntoDataTests(unittest.TestCase):
             try:
                 scout.merge_into_data([
                     {"issue_id": "PG15-KEEP", "summary": "kept",
+                     "doc_link": "https://x", "fixed_in_minor": 1,
+                     "_severity": "high", "_commit": None},
+                    {"issue_id": "PG15-ORIGINAL", "summary": "release note wording",
                      "doc_link": "https://x", "fixed_in_minor": 1,
                      "_severity": "high", "_commit": None},
                     {"issue_id": "PG15-NEW", "summary": "new",

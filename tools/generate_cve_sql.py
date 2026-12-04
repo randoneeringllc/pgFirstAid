@@ -90,13 +90,21 @@ def _render_cve_row(cve_id: str, cvss: float, summary: str, major: str, minor: i
     )
 
 
-def _render_bug_row(issue_id: str, summary: str, major: str, minor: int, doc_link: str) -> str:
-    """Render one VALUES row for a known-bug entry expanded to a single major version."""
+def _render_bug_row(
+    issue_id: str,
+    summary: str,
+    major: str,
+    minor: int,
+    doc_link: str,
+    post_upgrade_action: str | None = None,
+) -> str:
+    """Render a bug and its optional post-upgrade action for one major version."""
     affected_min = _version_num(major, 0)
     fixed_in = _version_num(major, minor)
+    action = _sql_quote(post_upgrade_action) if post_upgrade_action else "NULL"
     return (
         f"{ROW_INDENT}({_sql_quote(issue_id)}, {_sql_quote(summary)}, "
-        f"{affected_min}, {fixed_in}, {_sql_quote(doc_link)}),"
+        f"{affected_min}, {fixed_in}, {_sql_quote(doc_link)}, {action}),"
     )
 
 
@@ -150,6 +158,7 @@ def render_bug_rows(bugs_doc: dict) -> list[str]:
         out.append(_render_bug_row(
             bug["issue_id"], bug["summary"],
             major_str, bug["fixed_in_minor"], bug["doc_link"],
+            bug.get("post_upgrade_action"),
         ))
     if out:
         out[-1] = out[-1].rstrip(",")
