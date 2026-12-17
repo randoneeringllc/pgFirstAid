@@ -1,5 +1,16 @@
 # Workflow Notes
 
+## Weekly PostgreSQL catalog maintenance
+
+`release-notes-scout.yml` runs weekly or by manual dispatch from the default branch.
+It opens or updates one PR with advisory additions, confirmed major EOL retirements, patch targets, and regenerated SQL.
+Review the production diff before merging; do not edit the bot-owned branch directly.
+Apply any curator correction in a separate maintainer PR and rerun from the default branch.
+
+The old `pgdg-cve-scraper.yml` remains as an unscheduled compatibility workflow for the trusted workflow guard.
+To stop publishing, disable the catalog maintenance workflow in GitHub Actions.
+Leave merged catalog updates in place unless review identifies a correction.
+
 ## PR-driven: `neon-integration-pg-matrix.yml`
 
 Runs the full pgFirstAid validation suite against long-lived Neon projects

@@ -1,0 +1,42 @@
+{
+  "10": {
+    "latest_minor": 23,
+    "supported": false
+  },
+  "11": {
+    "latest_minor": 22,
+    "supported": false
+  },
+  "12": {
+    "latest_minor": 22,
+    "supported": false
+  },
+  "13": {
+    "latest_minor": 23,
+    "supported": false
+  },
+  "14": {
+    "latest_minor": 25,
+    "supported": false
+  },
+  "15": {
+    "latest_minor": 20,
+    "supported": true
+  },
+  "16": {
+    "latest_minor": 16,
+    "supported": true
+  },
+  "17": {
+    "latest_minor": 12,
+    "supported": true
+  },
+  "18": {
+    "latest_minor": 7,
+    "supported": true
+  },
+  "19": {
+    "latest_minor": 0,
+    "supported": true
+  }
+}

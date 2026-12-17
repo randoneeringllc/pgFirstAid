@@ -30,8 +30,8 @@ tools/
  release_index_realistic.html snapshot of the live release-notes index
 .github/workflows/
  cve-data-sync.yml CI drift check: fails if SQL files are out of sync with JSON
- pgdg-cve-scraper.yml Weekly PGDG security scrape → opens a PR
- release-notes-scout.yml Weekly PGDG release-notes scout → opens a PR
+ pgdg-cve-scraper.yml Unscheduled compatibility workflow
+ release-notes-scout.yml Weekly PostgreSQL catalog maintenance PR
 ```
 
 ## Edit shared SQL helpers
@@ -64,6 +64,13 @@ It validates every source and target before writing, preserves the remaining log
 Restore invalid helper boundaries before rerunning; the tool does not guess.
 Use `--root /path/to/repo` to target a temporary repository fixture.
 
+## Refresh upstream advisories
+
+`uv run python tools/refresh_advisories.py` compares PostgreSQL's version feed, release index, new patch notes, and security index against the local catalogs and `data/postgres_versions.json`.
+Run it in a clean working tree with a reviewed version snapshot, then run `uv run python tools/generate_cve_sql.py` and review the diff before committing.
+The refresh keeps curated summaries and post-upgrade guidance, preserves older-minor coverage until major EOL, and leaves the catalogs unchanged if a required input fails validation.
+If a curated fixed version conflicts with the security index, verify the official advisory before correcting the catalog by hand.
+
 ## How to add a CVE
 
 Edit `data/cves.json` and add an entry:
@@ -78,7 +85,7 @@ Edit `data/cves.json` and add an entry:
 }
 ```
 
-Inclusions rule: PG 15-18 only, CVSS ≥ 7.0. The map's keys are PostgreSQL **major** version strings; values are the first patched **minor** number. A CVE missing a major simply doesn't appear for that major.
+Inclusion rule for new CVEs: an upstream-supported major and CVSS ≥ 7.0. The map's keys are PostgreSQL **major** version strings; values are the first patched **minor** number. A CVE missing a major simply doesn't appear for that major.
 
 Then run:
 

@@ -18,6 +18,17 @@ sys.path.insert(0, str(TOOLS_DIR))
 import generate_cve_sql as gen  # noqa: E402
 
 
+def test_render_version_targets():
+    result = gen.render_version_rows({
+        "14": {"latest_minor": 25, "supported": False},
+        "18": {"latest_minor": 7, "supported": True},
+    })
+    assert "140000" in "\n".join(result)
+    assert "170000" not in "\n".join(result)
+    assert "180007" in "\n".join(result)
+    assert "Upgrade to PostgreSQL 18.7" in "\n".join(result)
+
+
 # Static, hand-written fixtures used across the tests below.
 
 _CVES_DOC = {
@@ -81,6 +92,49 @@ class WrapperRefreshTests(unittest.TestCase):
             self.assertEqual(path.read_text(), template)
             path.write_text(rendered)
             self.assertEqual(gen.regenerate_one(path, rows, ["        ('bug')"]), rendered)
+
+    def test_cve_summary_refreshes_only_the_main_function_delimiter(self) -> None:
+        template = (
+            "-- pgFirstAid atomic installer v1\nDO $pgfirstaid_install$\nBEGIN\n"
+            "CREATE FUNCTION pg_temp.unrelated() RETURNS int AS $$SELECT 1$$ LANGUAGE sql;\n"
+            "CREATE OR REPLACE\nfunction pg_temp._pgfirstaid_stage2_main()\n"
+            "returns table (name text) as $$\nBEGIN\n"
+            f"{gen.SENTINEL_BEGIN_TEMPLATE.format(kind='cves')}\n('old cve')\n"
+            f"{gen.SENTINEL_END_TEMPLATE.format(kind='cves')}\n"
+            f"{gen.SENTINEL_BEGIN_TEMPLATE.format(kind='bugs')}\n('old bug')\n"
+            f"{gen.SENTINEL_END_TEMPLATE.format(kind='bugs')}\n"
+            "END;\n$$ language plpgsql;\n\n-- GENERATED function_installer BEGIN\n"
+            "\nEND;\n$pgfirstaid_install$;\n"
+        )
+        cve = dict(_CVES_DOC["cves"][0])
+        cve["summary"] = "Document PostgreSQL's $$, $pgfirstaid_main$, and $pgfirstaid_main_1$ quoting."
+        rows = gen.render_cve_rows({"cves": [cve]})
+        bugs = gen.render_bug_rows(_BUGS_DOC)
+        staged_function = "\nfunction pg_temp._pgfirstaid_stage2_main()\n"
+        function_footer = "\n\n-- GENERATED function_installer BEGIN\n"
+        expected = gen.replace_block(gen.replace_block(template, "cves", rows), "bugs", bugs)
+        prefix, main = expected.split(staged_function, 1)
+        main, suffix = main.split(function_footer, 1)
+        self.assertTrue(main.endswith("\n$$ language plpgsql;"))
+        expected = (
+            prefix + staged_function
+            + main.removesuffix("\n$$ language plpgsql;").replace(
+                ") as $$\n", ") as $pgfirstaid_main_2$\n", 1
+            )
+            + "\n$pgfirstaid_main_2$ language plpgsql;" + function_footer + suffix
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "installer.sql"
+            path.write_text(template)
+            rendered = gen.regenerate_one(path, rows, bugs)
+            self.assertEqual(rendered, expected)
+            path.write_text(rendered)
+            self.assertEqual(gen.regenerate_one(path, rows, bugs), rendered)
+            rows = gen.render_cve_rows(_CVES_DOC)
+            self.assertEqual(
+                gen.regenerate_one(path, rows, bugs),
+                gen.replace_block(gen.replace_block(template, "cves", rows), "bugs", bugs),
+            )
 
 
 class VersionNumTests(unittest.TestCase):

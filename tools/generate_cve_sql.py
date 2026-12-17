@@ -42,6 +42,7 @@ DATA_DIR = REPO_ROOT / "data"
 
 CVES_JSON = DATA_DIR / "cves.json"
 BUGS_JSON = DATA_DIR / "known_bugs.json"
+VERSIONS_JSON = DATA_DIR / "postgres_versions.json"
 
 # Files in which the inline VALUES blocks live. Order is irrelevant; we process
 # each independently.
@@ -190,10 +191,35 @@ def replace_block(sql_text: str, kind: str, new_rows: list[str]) -> str:
     return before + body + after
 
 
-def regenerate_one(sql_path: Path, cve_rows: list[str], bug_rows: list[str]) -> str:
+def render_version_rows(versions: dict[str, dict]) -> list[str]:
+    rows = []
+    for major, info in sorted(versions.items(), key=lambda pair: int(pair[0])):
+        base = _version_num(major, 0)
+        version = "current_setting('server_version_num')::int"
+        condition = f"{version} >= {base} and {version} < {base + 10000}"
+        if info["supported"]:
+            minor = info["latest_minor"]
+            condition = f"{version} >= {base} and {version} < {_version_num(major, minor)}"
+            message = f"Upgrade to PostgreSQL {major}.{minor}"
+        else:
+            message = f"PostgreSQL {major} is end of life. Upgrade to a supported major."
+        rows.append(f"        when {condition} then {_sql_quote(message)}")
+    return rows
+
+
+def regenerate_one(
+    sql_path: Path, cve_rows: list[str], bug_rows: list[str],
+    version_rows: list[str] | None = None,
+) -> str:
     text = sql_path.read_text()
-    text = replace_block(text, "cves", cve_rows)
-    text = replace_block(text, "bugs", bug_rows)
+    text = replace_block(text, "cves", cve_rows or [
+        "        (NULL::text, NULL::numeric, NULL::text, NULL::int, NULL::int, NULL::text)",
+    ])
+    text = replace_block(text, "bugs", bug_rows or [
+        "        (NULL::text, NULL::text, NULL::int, NULL::int, NULL::text, NULL::text)",
+    ])
+    if version_rows is not None:
+        text = replace_block(text, "versions", version_rows)
     return refresh_installer(text.encode()).decode()
 
 
@@ -211,11 +237,12 @@ def main() -> int:
 
     cve_rows = render_cve_rows(cves_doc)
     bug_rows = render_bug_rows(bugs_doc)
+    version_rows = render_version_rows(json.loads(VERSIONS_JSON.read_text()))
 
     failed = False
     for sql_path in SQL_FILES:
         current = sql_path.read_text()
-        rendered = regenerate_one(sql_path, cve_rows, bug_rows)
+        rendered = regenerate_one(sql_path, cve_rows, bug_rows, version_rows)
         if current == rendered:
             print(f"ok    {sql_path.relative_to(REPO_ROOT)}")
             continue
