@@ -20,6 +20,8 @@ This project is supported by:
   </picture>
 </a>
 
+**Sponsored by [Neon](https://get.neon.com/5HwTAdh)** through its [Open Source Program](https://neon.com/programs/open-source).
+
 Neon gives you serverless PostgreSQL that scales to zero when you're not using it. You get Git-like branching for your database; fork it for testing, preview environments, whatever. Plus, it's just Postgres. All your tools and extensions just work. This project uses Neon for testing pgFirstAid for compatibility, which means you can use it too! Click the Neon image to get started building your next project.
 
 <a href="https://osuosl.org/">
@@ -65,6 +67,20 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f pgFirstAid.sq
 The installer preserves existing ownership, grants, and comments.
 Unsupported custom definitions or blocking dependencies stop safely instead of being discarded.
 See the [short upgrade guide](docs/health-checks/agent-prompts.md#upgrade-an-existing-installation) for view commands and troubleshooting.
+
+### Try pgFirstAid on Neon
+
+Need a database to try it out? [Create a Neon project](https://get.neon.com/5HwTAdh) and run pgFirstAid without setting up a PostgreSQL server yourself.
+
+1. Sign up and create a project with your preferred PostgreSQL version and region.
+   Neon's Free plan works for trying pgFirstAid.
+2. In the Neon Console, click **Connect** and select your branch, database, and role.
+   The dialog provides a connection string and individual connection details for your PostgreSQL client.
+   For a direct connection, turn off **Connection pooling** and keep the SSL options Neon includes.
+3. Connect with your preferred client and follow [Install or upgrade](#install-or-upgrade) above to install pgFirstAid and run your first health check.
+
+See [Neon's connection guide](https://neon.com/docs/connect/connect-from-any-app) for details.
+Keep your connection string private; it includes your database password.
 
 ### Example Output
 
