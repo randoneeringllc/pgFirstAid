@@ -16,6 +16,10 @@ The old `pgdg-cve-scraper.yml` remains as an unscheduled compatibility workflow 
 To stop publishing, disable the catalog maintenance workflow in GitHub Actions.
 Leave merged catalog updates in place unless review identifies a correction.
 
+## PR Safe Checks
+
+`pr-safe-checks.yml` runs query-workload and remediation-prompt tests on a disposable, socket-only PostgreSQL instance with `pg_stat_statements` loaded. It also checks that all three installers handle the extension without preload. The workflow needs no database credentials or managed service.
+
 ## PR-driven: `neon-integration-pg-matrix.yml`
 
 Runs the full pgFirstAid validation suite against long-lived Neon projects

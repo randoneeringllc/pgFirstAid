@@ -720,6 +720,7 @@ _PSS_WORKLOAD_CHECKS: frozenset[str] = frozenset(
         "High Rows Per Call Queries",
         "High Shared Block Reads Per Call Queries",
         "Top Queries by WAL Bytes Per Call",
+        "Query Statistics Coverage",
     }
 )
 
@@ -748,6 +749,9 @@ _NEVER_SEEDED: frozenset[str] = frozenset(
         "listen_addresses Wildcard",
         "Known CVE Affecting Your Version",
         "Known Bug Affecting Your Version",
+        "Incremental Backup Follow-Up",
+        "High Recorded Planning Cost",
+        "High Total WAL Contribution",
         "Not In With Subquery",
     }
 )

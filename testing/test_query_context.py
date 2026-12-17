@@ -48,17 +48,366 @@ def context_database(
                     "SET LOCAL search_path TO {}, pg_temp, public, pg_catalog"
                 ).format(sql.Identifier(schema))
             )
-            # Pass the extension guard without requiring preload or live statistics.
-            cur.execute(
-                "CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public"
-            )
-            cur.execute(
-                "CREATE TABLE pg_stat_statements (LIKE public.pg_stat_statements)"
-            )
+            cur.execute(sql.SQL(
+                "CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA {}"
+            ).format(sql.Identifier(schema)))
+            cur.execute(sql.SQL("ALTER EXTENSION pg_stat_statements SET SCHEMA {}").format(sql.Identifier(schema)))
+            cur.execute("ALTER VIEW pg_stat_statements RENAME TO pss_original")
+            cur.execute("CREATE TABLE pg_stat_statements (LIKE pss_original)")
         yield conn, request.param
     finally:
         conn.rollback()
         conn.close()
+
+
+@pytest.fixture(params=INSTALLERS)
+def workload_insights_database(request: pytest.FixtureRequest) -> Iterator[tuple[PgConnection, str]]:
+    dsn = os.getenv("PGFA_PROMPT_TEST_DSN")
+    if not dsn and not all(os.getenv(key) for key in ("PGHOST", "PGUSER", "PGDATABASE")):
+        pytest.skip("Set PGFA_PROMPT_TEST_DSN or PG* for a disposable PostgreSQL database")
+    conn = psycopg2.connect(dsn or "")
+    try:
+        yield conn, request.param
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_workload_insights_preserve_existing_checks_with_older_extension(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")
+        if cur.fetchone():
+            pytest.skip("Requires a disposable database without pg_stat_statements installed")
+        cur.execute("SELECT current_setting('shared_preload_libraries')")
+        if 'pg_stat_statements' not in cur.fetchone()[0]:
+            pytest.skip("The compatibility check requires pg_stat_statements preloaded")
+        cur.execute("CREATE SCHEMA workload_compatibility")
+        cur.execute("CREATE EXTENSION pg_stat_statements WITH SCHEMA workload_compatibility VERSION '1.9'")
+        cur.execute("SELECT count(*) FROM pg_catalog.pg_class")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT check_name FROM pgfirstaid_pg_stat_statements_checks()")
+        names = {name for (name,) in cur.fetchall()}
+    assert "Query Statistics Coverage" in names
+    assert "Top 10 Queries by Total Execution Time" in names
+    assert "High Recorded Planning Cost" not in names
+
+
+def test_workload_coverage_reports_real_query_id_redaction(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")
+        if cur.fetchone():
+            pytest.skip("Requires a disposable database without pg_stat_statements installed")
+        cur.execute("SHOW shared_preload_libraries")
+        if 'pg_stat_statements' not in cur.fetchone()[0]:
+            pytest.skip("The redaction check requires pg_stat_statements preloaded")
+        cur.execute("CREATE SCHEMA workload_visibility")
+        cur.execute("CREATE EXTENSION pg_stat_statements WITH SCHEMA workload_visibility")
+        cur.execute("CREATE ROLE workload_redacted_reader NOLOGIN")
+        cur.execute("GRANT USAGE ON SCHEMA workload_visibility TO workload_redacted_reader")
+        cur.execute("SELECT count(*) FROM pg_catalog.pg_class")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SET LOCAL ROLE workload_redacted_reader")
+        cur.execute("SELECT check_name, object_name, current_value FROM pgfirstaid_pg_stat_statements_checks()")
+        findings = cur.fetchall()
+    coverage, = [value for name, _, value in findings if name == "Query Statistics Coverage"]
+    hidden = coverage.split("hidden_query_ids: ", 1)[1].split(",", 1)[0]
+    assert int(hidden) > 0
+    assert all("queryid: ," not in identity for _, identity, _ in findings)
+
+
+def test_installed_statement_stats_work_without_preload(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SHOW shared_preload_libraries")
+        if 'pg_stat_statements' in cur.fetchone()[0]:
+            pytest.skip("Requires a disposable server without preloaded pg_stat_statements")
+        cur.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT check_name, issue_description FROM pgfirstaid_pg_stat_statements_checks()")
+        findings = cur.fetchall()
+    assert findings == [("Query Statistics Coverage", "Insufficient data: top-level scope unavailable")]
+
+
+def test_reset_probes_are_compatible_with_strict_plpgsql_assignments(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SHOW shared_preload_libraries")
+        if 'pg_stat_statements' not in cur.fetchone()[0]:
+            pytest.skip("The strict-assignment check requires pg_stat_statements preloaded")
+        cur.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
+        cur.execute("SET LOCAL plpgsql.extra_errors = 'strict_multi_assignment'")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT check_name FROM pgfirstaid_pg_stat_statements_checks()")
+        assert ("Query Statistics Coverage",) in cur.fetchall()
+
+
+def test_workload_insights_without_extension(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")
+        if cur.fetchone():
+            pytest.skip("Requires a disposable database without pg_stat_statements installed")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT count(*) FROM pgfirstaid_pg_stat_statements_checks()")
+        assert cur.fetchone() == (0,)
+
+
+@pytest.fixture
+def synthetic_workload(
+    workload_insights_database: tuple[PgConnection, str],
+) -> tuple[PgConnection, str]:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")
+        if cur.fetchone():
+            pytest.skip("Requires a disposable database without pg_stat_statements installed")
+        cur.execute("CREATE SCHEMA workload_fixture_stats")
+        cur.execute("CREATE EXTENSION pg_stat_statements WITH SCHEMA workload_fixture_stats")
+        cur.execute("ALTER VIEW workload_fixture_stats.pg_stat_statements RENAME TO pss_original")
+        cur.execute("ALTER VIEW workload_fixture_stats.pg_stat_statements_info RENAME TO pss_info_original")
+        cur.execute("CREATE TABLE workload_fixture_stats.pg_stat_statements (LIKE workload_fixture_stats.pss_original)")
+        cur.execute("CREATE TABLE workload_fixture_stats.pg_stat_statements_info (LIKE workload_fixture_stats.pss_info_original)")
+        cur.execute("SET LOCAL search_path TO public, pg_catalog")
+        cur.execute("INSERT INTO workload_fixture_stats.pg_stat_statements_info VALUES (3, now() - interval '10 minutes')")
+    return conn, installer
+
+
+@pytest.mark.parametrize("case", ["observed", "fresh", "unknown", "missing_top_level", "thin", "all_young"])
+def test_workload_coverage_uses_installed_schema_and_excludes_nested_and_foreign_rows(
+    synthetic_workload: tuple[PgConnection, str], case: str,
+) -> None:
+    conn, installer = synthetic_workload
+    with conn.cursor() as cur:
+        cur.execute('''
+            INSERT INTO workload_fixture_stats.pg_stat_statements (dbid, userid, toplevel, queryid, calls)
+            SELECT oid, 10::oid, true, 101, 15 FROM pg_database WHERE datname = current_database()
+            UNION ALL SELECT oid, 10::oid, true, NULL, 10 FROM pg_database WHERE datname = current_database()
+            UNION ALL SELECT oid, 10::oid, false, 102, 90 FROM pg_database WHERE datname = current_database()
+            UNION ALL SELECT oid, 10::oid, true, 103, 100 FROM pg_database WHERE datname = 'template1'
+        ''')
+        if case == "fresh":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements_info SET stats_reset = now()")
+        elif case == "unknown":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements_info DROP COLUMN stats_reset")
+        elif case == "missing_top_level":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements DROP COLUMN toplevel")
+        elif case == "thin":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET calls = 1 WHERE toplevel")
+        elif case == "all_young":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements ADD COLUMN IF NOT EXISTS stats_since timestamptz")
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET stats_since = now()")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT issue_description, current_value FROM pgfirstaid_pg_stat_statements_checks() WHERE check_name = 'Query Statistics Coverage'")
+        row = cur.fetchone()
+    assert row is not None
+    description, evidence = row
+    calls = {"missing_top_level": "unknown", "thin": 2}.get(case, 25)
+    assert f"observed_calls: {calls}," in evidence
+    assert f"hidden_query_ids: {'unknown' if case == 'missing_top_level' else 1}," in evidence
+    if case == "missing_top_level":
+        assert "top-level scope unavailable" in description
+    if case == "all_young":
+        assert "known_young_entries: 2" in evidence
+    assert "global_deallocation_events: 3" in evidence
+    if case == "observed":
+        assert "partially visible" in description
+    else:
+        assert "Insufficient data" in description
+    if case == "unknown":
+        assert "global_stats_reset: unknown" in evidence
+
+
+@pytest.mark.parametrize("case", [
+    "observed", "fresh", "unknown", "planning_unmeasured", "planning_absent",
+    "planning_mean_absent", "young", "wal_below_share", "reset_during_read",
+    "reset_unavailable_after", "usable_calls_19", "usable_calls_20",
+])
+def test_material_planning_and_total_wal_findings(synthetic_workload: tuple[PgConnection, str], case: str) -> None:
+    conn, installer = synthetic_workload
+    with conn.cursor() as cur:
+        cur.execute('''
+            INSERT INTO workload_fixture_stats.pg_stat_statements
+              (dbid, userid, toplevel, queryid, query, calls, plans, total_plan_time,
+               mean_plan_time, total_exec_time, wal_bytes)
+            SELECT d.oid, 10::oid, r.toplevel, r.queryid, 'fixture statement text', r.calls,
+                   r.plans, r.plan_ms, r.plan_mean_ms, r.exec_ms, r.wal
+            FROM pg_database d
+            JOIN (VALUES ('local', true, 101, 1000, 20, 2000, 100, 1000, 104857600),
+                         ('local', true, NULL, 1000, 20, 5000, 250, 1000, 83886080),
+                         ('local', true, 102, 1000, 19, 4000, 200, 1000, 1048576),
+                         ('local', false, 103, 1000, 20, 4000, 200, 1000, 524288000),
+                         ('template1', true, 104, 1000, 20, 4000, 200, 1000, 524288000))
+                 AS r(dbname, toplevel, queryid, calls, plans, plan_ms, plan_mean_ms, exec_ms, wal)
+              ON d.datname = CASE WHEN r.dbname = 'local' THEN current_database() ELSE r.dbname END
+        ''')
+        if case == "fresh":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements_info SET stats_reset = now()")
+        elif case == "unknown":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements_info DROP COLUMN stats_reset")
+        elif case in {"reset_during_read", "reset_unavailable_after"}:
+            cur.execute('''
+                ALTER TABLE workload_fixture_stats.pg_stat_statements_info RENAME TO pss_info_fixture;
+                CREATE SEQUENCE workload_fixture_stats.fixture_reset;
+                CREATE VIEW workload_fixture_stats.pg_stat_statements_info AS
+                  SELECT 3::bigint AS dealloc,
+                         CASE WHEN nextval('workload_fixture_stats.fixture_reset') = 1
+                              THEN now() - interval '10 minutes'
+                              ELSE CASE WHEN %s THEN NULL::timestamptz ELSE now() END END AS stats_reset
+            ''', (case == "reset_unavailable_after",))
+        elif case == "planning_unmeasured":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET plans = 0, total_plan_time = 0")
+        elif case == "planning_absent":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements DROP COLUMN total_plan_time")
+        elif case == "planning_mean_absent":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements DROP COLUMN mean_plan_time")
+        elif case == "wal_below_share":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET wal_bytes = wal_bytes * 8 WHERE queryid IS NULL")
+        elif case in {"usable_calls_19", "usable_calls_20"}:
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements ADD COLUMN IF NOT EXISTS stats_since timestamptz")
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET stats_since = now()")
+            cur.execute('''
+                UPDATE workload_fixture_stats.pg_stat_statements
+                SET calls = %s, stats_since = now() - interval '10 minutes' WHERE queryid = 101
+            ''', (19 if case == "usable_calls_19" else 20,))
+        elif case == "young":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements ADD COLUMN IF NOT EXISTS stats_since timestamptz")
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET stats_since = now() WHERE queryid = 101")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SHOW pg_stat_statements.track_planning")
+        planning_before = cur.fetchone()
+        cur.execute("SELECT check_name, object_name, current_value, issue_description FROM pgfirstaid_pg_stat_statements_checks() WHERE check_name IN ('Query Statistics Coverage', 'High Recorded Planning Cost', 'High Total WAL Contribution')")
+        all_rows = cur.fetchall()
+        rows = [(name, obj, value) for name, obj, value, _ in all_rows if name != 'Query Statistics Coverage']
+        if case in {"reset_during_read", "reset_unavailable_after"}:
+            coverage, = all_rows
+            assert "global_stats_reset_before:" in coverage[2]
+            assert "global_stats_reset_after:" in coverage[2]
+            if case == "reset_during_read":
+                assert "global statistics reset changed" in coverage[3]
+            else:
+                assert "global_stats_reset_after: unknown" in coverage[2]
+                assert "reset continuity unavailable" in coverage[3]
+        findings = {name: (obj, value) for name, obj, value in rows}
+        assert len(rows) == len(findings)
+        cur.execute("SHOW pg_stat_statements.track_planning")
+        assert cur.fetchone() == planning_before
+    if case in {"fresh", "unknown", "young", "reset_during_read", "reset_unavailable_after", "usable_calls_19"}:
+        assert not findings
+        return
+    if case in {"observed", "planning_mean_absent", "wal_below_share", "usable_calls_20"}:
+        identity, evidence = findings["High Recorded Planning Cost"]
+        assert "queryid: 101," in identity
+        assert "planning_share_pct: 66.67" in evidence
+        assert "mean_plan_time_ms: 100.00" in evidence
+        assert "fixture statement text" not in evidence
+        if case == "observed":
+            by_name = {row["check_name"]: row for row in report_rows(conn, installer)}
+            for name in ("High Recorded Planning Cost", "High Total WAL Contribution"):
+                assert by_name[name]["severity"] == "LOW"
+                assert by_name[name]["agent_prompt"]
+    else:
+        assert "High Recorded Planning Cost" not in findings
+    if case == "wal_below_share":
+        assert "High Total WAL Contribution" not in findings
+        return
+    identity, evidence = findings["High Total WAL Contribution"]
+    assert "queryid: 101," in identity
+    assert "wal_share_pct: 55.25" in evidence
+    assert "fixture statement text" not in evidence
+
+
+@pytest.mark.parametrize("case", ["observed", "zero_total", "missing_top_level", "reset_extrema", "missing_extrema"])
+def test_execution_share_and_variance_range(synthetic_workload: tuple[PgConnection, str], case: str) -> None:
+    conn, installer = synthetic_workload
+    with conn.cursor() as cur:
+        cur.execute('''
+            INSERT INTO workload_fixture_stats.pg_stat_statements
+              (dbid, userid, toplevel, queryid, query, calls, total_exec_time,
+               mean_exec_time, stddev_exec_time, min_exec_time, max_exec_time, rows)
+            SELECT d.oid, 10::oid, n <> 14, case when n = 13 then NULL else n end,
+                   'fixture query', 20, case when n = 14 then 10000 else 100 end,
+                   5, 10, 0.5, 30, 20
+            FROM pg_database d CROSS JOIN generate_series(1,14) n
+            WHERE d.datname = current_database()
+        ''')
+        if case == "zero_total":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET total_exec_time = 0")
+        elif case == "missing_top_level":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements DROP COLUMN toplevel")
+        elif case == "reset_extrema":
+            cur.execute("UPDATE workload_fixture_stats.pg_stat_statements SET min_exec_time = 0, max_exec_time = 0")
+        elif case == "missing_extrema":
+            cur.execute("ALTER TABLE workload_fixture_stats.pg_stat_statements DROP COLUMN max_exec_time")
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("SELECT check_name, object_name, current_value FROM pgfirstaid_pg_stat_statements_checks() WHERE check_name IN ('Top 10 Queries by Total Execution Time', 'High Runtime Variance Queries')")
+        findings = cur.fetchall()
+    assert all("queryid: ," not in identity for _, identity, _ in findings)
+    ranked = [(identity, text) for check, identity, text in findings if check.startswith("Top 10 Queries")]
+    assert len(ranked) == 10
+    if case not in {"zero_total", "missing_top_level"}:
+        assert all("tracked_exec_time_share_pct: 7.69" in text for _, text in ranked)
+        assert not any("queryid: 14," in identity or "queryid: ," in identity for identity, _ in ranked)
+    else:
+        assert all("tracked_exec_time_share_pct" not in text for _, text in ranked)
+    variance = [text for check, _, text in findings if check == "High Runtime Variance Queries"]
+    assert variance
+    if case in {"reset_extrema", "missing_extrema"}:
+        assert all("observed_min_exec_time_ms" not in text for text in variance)
+    else:
+        assert all("observed_min_exec_time_ms: 0.50" in text and "observed_max_exec_time_ms: 30.00" in text for text in variance)
+
+
+@pytest.mark.parametrize("access", ["no_schema", "column_grants", "no_userid"])
+def test_restricted_statement_stats_preserve_compatible_findings(
+    synthetic_workload: tuple[PgConnection, str], access: str,
+) -> None:
+    conn, installer = synthetic_workload
+    with conn.cursor() as cur:
+        cur.execute('''
+            INSERT INTO workload_fixture_stats.pg_stat_statements
+              (dbid, userid, toplevel, queryid, query, calls, mean_exec_time, total_exec_time)
+            SELECT oid, 10::oid, true, 101, 'fixture', 25, 200, 5000
+            FROM pg_database WHERE datname = current_database()
+        ''')
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("CREATE ROLE workload_fixture_reader NOLOGIN")
+        if access != "no_schema":
+            cur.execute("GRANT USAGE ON SCHEMA workload_fixture_stats TO workload_fixture_reader")
+            cur.execute('''
+                GRANT SELECT (dbid, toplevel, queryid, query, calls, mean_exec_time, total_exec_time)
+                ON workload_fixture_stats.pg_stat_statements TO workload_fixture_reader;
+                GRANT SELECT (stats_reset) ON workload_fixture_stats.pg_stat_statements_info TO workload_fixture_reader
+            ''')
+            if access == "column_grants":
+                cur.execute("GRANT SELECT (userid) ON workload_fixture_stats.pg_stat_statements TO workload_fixture_reader")
+        cur.execute("SET LOCAL ROLE workload_fixture_reader")
+        cur.execute("SELECT check_name, current_value, issue_description FROM pgfirstaid_pg_stat_statements_checks()")
+        findings = {name: (value, description) for name, value, description in cur.fetchall()}
+    if access != "no_schema":
+        coverage, description = findings["Query Statistics Coverage"]
+        if access == "column_grants":
+            assert "High Mean Execution Time Queries" in findings
+        else:
+            assert "High Mean Execution Time Queries" not in findings
+            assert "Statement attribution unavailable" in description
+            assert "hidden_query_ids: 0" in coverage
+        assert "observed_calls: 25" in coverage
+        assert "global_stats_reset: unknown" not in coverage
+        assert "global_deallocation_events: unknown" in coverage
+    else:
+        assert not findings
 
 
 def report_rows(conn: PgConnection, installer: str) -> list[dict[str, str]]:

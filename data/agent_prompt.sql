@@ -60,7 +60,7 @@ BEGIN
         WHEN 'Low Cache Hit Ratio Queries' THEN
             $guide$Verify queryid, sample interval, calls, shared hits and reads, table sizes, and available I/O timing. A shared block read can come from the OS cache, and a low ratio can be normal for large scans or a cold cache. Inspect plain EXPLAIN estimates and workload selectivity before proposing indexes or memory changes. Discover provider limits before discussing configuration.$guide$
         WHEN 'High Runtime Variance Queries' THEN
-            $guide$Verify queryid, database and user context, reset interval, calls, mean, and standard deviation. Investigate parameter skew, generic versus custom plans, stale estimates, lock waits, and cache state. Use owner-supplied complete statements and representative parameters for plain EXPLAIN comparisons. Require an explicitly approved staging experiment before executing statements to compare actual runtimes.$guide$
+            $guide$Verify queryid, database and user context, reset interval, calls, mean, standard deviation, and observed extrema. The extrema are not percentiles and can cover a shorter window than cumulative execution time. Investigate parameter skew, generic versus custom plans, stale estimates, lock waits, and cache state. Use complete owner-supplied SQL and representative parameters for plain EXPLAIN and require explicit approval before any execution in staging.$guide$
         WHEN 'High Calls Low Value Queries' THEN
             $guide$Verify queryid, calls, interval, rows per call, total cost, and application traces. Look for N+1 requests, repeated lookups, polling, and unnecessary round trips. Propose batching or caching only after checking transaction semantics, freshness needs, authorization boundaries, and failure handling. Low rows per call may be correct and does not establish low business value.$guide$
         WHEN 'High Rows Per Call Queries' THEN
@@ -104,6 +104,10 @@ BEGIN
         WHEN 'Known Bug Affecting Your Version' THEN
             $guide$Verify the precise server build, vendor backports, affected version range, triggering conditions, and trusted release notes for the reported bug. A version match alone does not prove the workload is affected. Discover managed provider upgrade restrictions and patch policy. Propose tested mitigation or upgrade steps with extension checks, backups, restore rehearsal, replica coordination, restart or failover impact, and a supported recovery plan.$guide$
 
+        WHEN 'High Recorded Planning Cost' THEN
+            $guide$Verify the query identity, recorded plans and calls, observation age, mean planning time, and planning share. Distinguish expensive planning events from frequent planning. Plans per call do not measure plan-cache misses. Use owner-supplied SQL and representative inputs with plain EXPLAIN; do not enable planning tracking or change plan-cache settings based on this finding alone.$guide$
+        WHEN 'High Total WAL Contribution' THEN
+            $guide$Verify the query identity, call frequency, observed interval, and share of tracked top-level WAL in this database. Compare cumulative volume with a representative workload interval and separately check replication or archive metrics. A large share alone does not show waste or lag. Preserve durability and validate any write-path changes in staging.$guide$
         WHEN 'Not In With Subquery' THEN
             $guide$Verify queryid and obtain the complete statement from its owner; a text-pattern match can be a false positive or truncated. Inspect inner and outer nullability and the intended three-valued logic. Compare NOT IN with a correctly correlated NOT EXISTS or explicit NULL handling only when result semantics match, including NULL outer values. Validate examples in staging and compare plain EXPLAIN before seeking approval for any execution or application change.$guide$
         WHEN 'Missing FK Index' THEN

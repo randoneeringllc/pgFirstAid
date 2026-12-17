@@ -42,8 +42,35 @@ jobs:
           uv run pytest -q \
             testing/test_workflow_security.py \
             testing/test_ci_wiring.py \
+            testing/test_seed_and_validate.py \
             tools/tests/test_sync_sql_helpers.py \
             tools/tests/test_sql_installer.py \
             tools/tests/test_generate_cve_sql.py \
             testing/integration/tests/integration/test_pgtap_suite.py::test_every_health_check_has_pgtap_coverage \
             testing/integration/tests/integration/test_pgtap_suite.py::test_both_view_sql_files_cover_all_health_checks
+
+      - name: Run query workload tests on local PostgreSQL
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          initdb_paths=(/usr/lib/postgresql/*/bin/initdb)
+          if ((${#initdb_paths[@]})); then
+            initdb=$(printf '%s\n' "${initdb_paths[@]}" | sort -V | tail -n 1)
+          else
+            initdb=$(command -v initdb || true)
+          fi
+          pg_bin=${initdb%/*}
+          if [[ ! -x $initdb || ! -x $pg_bin/pg_ctl ]]; then
+            echo 'PostgreSQL server binaries (initdb and pg_ctl) are required for query workload tests.' >&2
+            exit 1
+          fi
+          pg_dir=$(mktemp -d "$RUNNER_TEMP/query-workload.XXXXXX")
+          "$initdb" -D "$pg_dir/data" --auth-local=peer --auth-host=scram-sha-256 --no-locale --encoding=UTF8
+          options="-c listen_addresses='' -c logging_collector=on -c timezone=UTC -k '$pg_dir' -p 5432"
+          "$pg_bin/pg_ctl" -D "$pg_dir/data" -l "$pg_dir/postgres.log" \
+            -o "$options -c shared_preload_libraries=pg_stat_statements" -w start
+          trap '"$pg_bin/pg_ctl" -D "$pg_dir/data" -m fast stop' EXIT
+          export PGHOST="$pg_dir" PGPORT=5432 PGUSER="$(id -un)" PGDATABASE=postgres
+          uv run --frozen pytest -q testing/test_query_context.py testing/test_agent_prompts.py
+          "$pg_bin/pg_ctl" -D "$pg_dir/data" -l "$pg_dir/postgres.log" -o "$options" -m fast -w restart
+          uv run --frozen pytest -q testing/test_query_context.py -k installed_statement_stats_work_without_preload
