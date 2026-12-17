@@ -410,6 +410,35 @@ def test_restricted_statement_stats_preserve_compatible_findings(
         assert not findings
 
 
+def test_execution_ranking_formats_only_limited_previews(synthetic_workload: tuple[PgConnection, str]) -> None:
+    conn, installer = synthetic_workload
+    source = (ROOT / installer).read_text()
+    prefix = source[:source.index("'Top 10 Queries by Total Execution Time' as check_name")]
+    start = prefix.rindex("$statement$\n") + len("$statement$\n")
+    query = source[start:source.index("\n$statement$", start)]
+    query = query.replace("@statement_stats@", "workload_fixture_stats.pg_stat_statements")
+    query = query.replace("@optional_toplevel@", "p.toplevel")
+    with conn.cursor() as cur:
+        cur.execute('''
+            INSERT INTO workload_fixture_stats.pg_stat_statements
+              (dbid, userid, toplevel, queryid, query, calls, total_exec_time, mean_exec_time, rows)
+            SELECT d.oid, 10::oid, true, n, repeat('fixture query ', 600), 20, n * 100, 5, 20
+            FROM pg_database d CROSS JOIN generate_series(1,30) n
+            WHERE d.datname = current_database()
+        ''')
+        cur.execute("EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) " + query)
+        root = cur.fetchone()[0][0]["Plan"]
+    pending = [root]
+    preview_counts = []
+    while pending:
+        plan = pending.pop()
+        if any("regexp_replace" in output for output in plan.get("Output", ())):
+            preview_counts.append(plan["Actual Rows"])
+        pending.extend(plan.get("Plans", ()))
+    assert root["Actual Rows"] == 10
+    assert preview_counts and max(preview_counts) == 10
+
+
 def report_rows(conn: PgConnection, installer: str) -> list[dict[str, str]]:
     target = "pg_firstaid()" if installer == "pgFirstAid.sql" else "v_pgfirstaid"
     with conn.cursor() as cur:

@@ -245,19 +245,23 @@ $statement$, '@scoped_columns@', scoped_columns), '@statement_stats@', stats_vie
  begin
  begin
  return query execute pg_catalog.replace(pg_catalog.replace($statement$
-with scoped as (
- select p.queryid, p.dbid, p.userid, left(regexp_replace(p.query, E'[\n\r\t]+', ' ', 'g'), 350) as query_preview,
-        p.calls, p.total_exec_time, p.mean_exec_time, p.rows, @optional_toplevel@ as toplevel
+with totals as (
+ select sum(p.total_exec_time::numeric) as tracked_exec_ms
  from @statement_stats@ p
  where p.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
-), ranked as (
- select s.*, sum(s.total_exec_time::numeric) filter (where s.toplevel) over () as tracked_exec_ms
- from scoped s
-), pss as (
- select * from ranked
- where calls > 0 and queryid is not null and toplevel is distinct from false
- order by total_exec_time desc, queryid, userid
+   and @optional_toplevel@
+), top_entries as (
+ select p.queryid, p.dbid, p.userid, p.query, p.calls, p.total_exec_time, p.mean_exec_time, p.rows,
+        @optional_toplevel@ as toplevel
+ from @statement_stats@ p
+ where p.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+   and p.calls > 0 and p.queryid is not null and (@optional_toplevel@) is distinct from false
+ order by p.total_exec_time desc, p.queryid, p.userid
  limit 10
+), pss as (
+ select p.*, t.tracked_exec_ms,
+        left(regexp_replace(p.query, E'[\n\r\t]+', ' ', 'g'), 350) as query_preview
+ from top_entries p cross join totals t
 )
  select
  'MEDIUM' as severity,
@@ -270,7 +274,7 @@ with scoped as (
  'Queries with the highest total execution time are usually the best optimization targets for overall workload improvement' as issue_description,
  'calls: ' || pss.calls || ', total_exec_time_ms: ' || round(pss.total_exec_time::numeric, 2) ||
  ', mean_exec_time_ms: ' || round(pss.mean_exec_time::numeric, 2) || ', rows: ' || pss.rows ||
- case when pss.toplevel and pss.tracked_exec_ms > 0
+ case when pss.toplevel and pss.tracked_exec_ms > 0 and pss.total_exec_time <= pss.tracked_exec_ms
       then ', tracked_exec_time_share_pct: ' || round(100 * pss.total_exec_time::numeric / pss.tracked_exec_ms, 2) || ' (current database, top-level only)'
       else '' end ||
  ', query: ' || pss.query_preview as current_value,
