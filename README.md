@@ -20,6 +20,8 @@ This project is supported by:
   </picture>
 </a>
 
+**Sponsored by [Neon](https://get.neon.com/5HwTAdh)** through its [Open Source Program](https://neon.com/programs/open-source).
+
 Neon gives you serverless PostgreSQL that scales to zero when you're not using it. You get Git-like branching for your database; fork it for testing, preview environments, whatever. Plus, it's just Postgres. All your tools and extensions just work. This project uses Neon for testing pgFirstAid for compatibility, which means you can use it too! Click the Neon image to get started building your next project.
 
 <a href="https://osuosl.org/">
@@ -65,6 +67,39 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f pgFirstAid.sq
 The installer preserves existing ownership, grants, and comments.
 Unsupported custom definitions or blocking dependencies stop safely instead of being discarded.
 See the [short upgrade guide](docs/health-checks/agent-prompts.md#upgrade-an-existing-installation) for view commands and troubleshooting.
+
+### Try pgFirstAid on Neon
+
+Need a database to try it out? [Create a Neon project](https://get.neon.com/5HwTAdh) and run pgFirstAid without setting up a PostgreSQL server yourself.
+
+1. Sign up, create a project, and choose a PostgreSQL version and region.
+   Neon's Free plan works for trying pgFirstAid.
+2. Click **Connect**, select your database and its owner role, and turn off **Connection pooling** to get a direct connection string.
+   Keep the SSL options Neon includes.
+3. With Git and a current version of `psql` installed locally, paste this Bash block.
+   At the prompt, paste only the connection URI, without surrounding quotes or a `psql` prefix.
+
+   ```bash
+   (
+     set -euo pipefail
+     git clone https://github.com/randoneeringllc/pgFirstAid.git
+     cd pgFirstAid
+     read -r -s -p 'Paste your Neon connection URI: ' DATABASE_URL
+     printf '\n'
+     if [[ ! "$DATABASE_URL" =~ ^postgres(ql)?://[^[:space:]]+@[^/[:space:]]+/[^[:space:]]+$ ]]; then
+       printf '%s\n' 'Expected a PostgreSQL connection URI with credentials, host, and database.' >&2
+       exit 1
+     fi
+     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f pgFirstAid.sql
+     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT * FROM pg_firstAid();'
+   )
+   ```
+
+The hidden prompt keeps your connection string out of shell history.
+The block stops on errors without changing your shell settings.
+Prefer a browser? Open Neon's **SQL Editor**, select your branch and database, paste and run the complete contents of [`pgFirstAid.sql`](pgFirstAid.sql), then run `SELECT * FROM pg_firstAid();`.
+pgFirstAid installs as a SQL function; no `CREATE EXTENSION` is needed.
+Some server-level checks have limited visibility on managed PostgreSQL, so review findings in that context.
 
 ### Example Output
 
