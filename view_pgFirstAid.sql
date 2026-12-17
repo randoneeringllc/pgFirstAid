@@ -2007,7 +2007,7 @@ union all
 union all
 -- INFO: Version and configuration
  select
-	'INFO' as severity,
+	case when eol then 'HIGH' else 'INFO' end as severity,
 	'System Info' as category,
 	'PostgreSQL Version' as check_name,
 	'System' as object_name,
@@ -2024,12 +2024,18 @@ union all
         when current_setting('server_version_num')::int >= 160000 and current_setting('server_version_num')::int < 160016 then 'Upgrade to PostgreSQL 16.16'
         when current_setting('server_version_num')::int >= 170000 and current_setting('server_version_num')::int < 170012 then 'Upgrade to PostgreSQL 17.12'
         when current_setting('server_version_num')::int >= 180000 and current_setting('server_version_num')::int < 180007 then 'Upgrade to PostgreSQL 18.7'
-        when current_setting('server_version_num')::int >= 190000 and current_setting('server_version_num')::int < 190000 then 'Upgrade to PostgreSQL 19.0'
 -- GENERATED versions END
         else 'Keep PostgreSQL updated and review configuration settings'
  end as recommended_action,
 	'https://www.postgresql.org/docs/current/upgrading.html' as documentation_link,
-	5 as severity_order
+	case when eol then 2 else 5 end as severity_order
+ from (
+     select current_setting('server_version_num')::int / 10000 in (
+-- GENERATED eol_versions BEGIN (do not edit; regenerate via tools/generate_cve_sql.py)
+        10, 11, 12, 13, 14
+-- GENERATED eol_versions END
+     ) as eol
+ ) as support_status
 union all
 -- INFO: Installed Extensions
  select

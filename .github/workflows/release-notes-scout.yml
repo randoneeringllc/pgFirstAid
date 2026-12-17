@@ -45,6 +45,7 @@ jobs:
           uv run python tools/generate_cve_sql.py --check
           uv run pytest -q tools/tests
           git diff --check
+          printf '\nIf GitHub holds the PR checks, select **Approve workflows to run** in the merge box and wait for the SQL drift check.\n' >> "$RUNNER_TEMP/catalog-summary.md"
 
       - name: Preflight installers on local PostgreSQL
         run: |
@@ -81,7 +82,7 @@ jobs:
           result=$(bash tools/publish_advisories.sh "$DEFAULT_BRANCH")
           printf 'result=%s\n' "$result" >> "$GITHUB_OUTPUT"
 
-      - name: Open or update the catalog PR
+      - name: Reconcile the catalog PR
         if: steps.publish.outputs.result != 'none'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,7 +93,16 @@ jobs:
           pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
             -f "head=$owner:$MAINTENANCE_BRANCH" -f "base=$DEFAULT_BRANCH" \
             -f state=open --jq '.[0].number // empty')
-          if [[ -z $pr ]]; then
+          if [[ $PUBLISH_RESULT == stale ]]; then
+            if [[ -n $pr ]]; then
+              author=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq '.user.login')
+              if [[ $author != 'github-actions[bot]' ]]; then
+                echo 'The stale catalog PR was opened by a maintainer. Review it manually.' >&2
+                exit 1
+              fi
+              gh pr close "$pr" --repo "$GITHUB_REPOSITORY"
+            fi
+          elif [[ -z $pr ]]; then
             gh pr create --base "$DEFAULT_BRANCH" --head "$MAINTENANCE_BRANCH" \
               --title 'chore(advisories): refresh PostgreSQL catalog' \
               --body-file "$RUNNER_TEMP/catalog-summary.md"

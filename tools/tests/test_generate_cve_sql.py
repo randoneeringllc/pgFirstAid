@@ -18,6 +18,15 @@ sys.path.insert(0, str(TOOLS_DIR))
 import generate_cve_sql as gen  # noqa: E402
 
 
+def test_render_version_targets_omits_supported_major_at_minor_zero():
+    result = gen.render_version_rows({
+        "18": {"latest_minor": 7, "supported": True},
+        "19": {"latest_minor": 0, "supported": True},
+    })
+    assert len(result) == 1
+    assert "Upgrade to PostgreSQL 18.7" in result[0]
+
+
 def test_render_version_targets():
     result = gen.render_version_rows({
         "14": {"latest_minor": 25, "supported": False},

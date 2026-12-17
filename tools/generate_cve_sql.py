@@ -199,17 +199,24 @@ def render_version_rows(versions: dict[str, dict]) -> list[str]:
         condition = f"{version} >= {base} and {version} < {base + 10000}"
         if info["supported"]:
             minor = info["latest_minor"]
+            if minor == 0:
+                continue
             condition = f"{version} >= {base} and {version} < {_version_num(major, minor)}"
             message = f"Upgrade to PostgreSQL {major}.{minor}"
         else:
             message = f"PostgreSQL {major} is end of life. Upgrade to a supported major."
         rows.append(f"        when {condition} then {_sql_quote(message)}")
-    return rows
+    return rows or ["        when false then NULL::text"]
+
+
+def render_eol_major_rows(versions: dict[str, dict]) -> list[str]:
+    majors = [str(int(major)) for major, info in versions.items() if not info["supported"]]
+    return ["        " + ", ".join(sorted(majors, key=int) or ["NULL::int"])]
 
 
 def regenerate_one(
     sql_path: Path, cve_rows: list[str], bug_rows: list[str],
-    version_rows: list[str] | None = None,
+    version_rows: list[str] | None = None, eol_rows: list[str] | None = None,
 ) -> str:
     text = sql_path.read_text()
     text = replace_block(text, "cves", cve_rows or [
@@ -220,6 +227,8 @@ def regenerate_one(
     ])
     if version_rows is not None:
         text = replace_block(text, "versions", version_rows)
+    if eol_rows is not None:
+        text = replace_block(text, "eol_versions", eol_rows)
     return refresh_installer(text.encode()).decode()
 
 
@@ -237,12 +246,14 @@ def main() -> int:
 
     cve_rows = render_cve_rows(cves_doc)
     bug_rows = render_bug_rows(bugs_doc)
-    version_rows = render_version_rows(json.loads(VERSIONS_JSON.read_text()))
+    versions = json.loads(VERSIONS_JSON.read_text())
+    version_rows = render_version_rows(versions)
+    eol_rows = render_eol_major_rows(versions)
 
     failed = False
     for sql_path in SQL_FILES:
         current = sql_path.read_text()
-        rendered = regenerate_one(sql_path, cve_rows, bug_rows, version_rows)
+        rendered = regenerate_one(sql_path, cve_rows, bug_rows, version_rows, eol_rows)
         if current == rendered:
             print(f"ok    {sql_path.relative_to(REPO_ROOT)}")
             continue

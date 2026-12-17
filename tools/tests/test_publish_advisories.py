@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -75,6 +76,58 @@ def test_identical_outputs_leave_branch_unchanged_after_default_branch_advance(c
     result = publish(replay)
     assert (result.returncode, result.stdout.strip()) == (0, "unchanged"), result.stderr
     assert git(replay, "ls-remote", "origin", ref) == tip
+
+
+def test_no_diff_refresh_reports_stale_bot_branch_after_main_correction(checkout: Path) -> None:
+    ref = "refs/heads/chore/postgres-catalog-refresh"
+    (checkout / "data/cves.json").write_text("bot update\n")
+    assert publish(checkout).stdout.strip() == "changed"
+    tip = git(checkout, "ls-remote", "origin", ref)
+    (checkout / "data/cves.json").write_text("maintainer correction\n")
+    git(checkout, "add", "data/cves.json")
+    git(checkout, "commit", "-m", "Correct catalog on main")
+    git(checkout, "push", "origin", "main")
+
+    result = publish(checkout)
+    assert (result.returncode, result.stdout.strip()) == (0, "stale"), result.stderr
+    assert git(checkout, "ls-remote", "origin", ref) == tip
+
+
+def test_stale_workflow_closes_only_open_bot_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workflow_path = TOOLS.parent / ".github/workflows/release-notes-scout.yml"
+    workflow = yaml.safe_load(workflow_path.read_text())
+    steps = workflow["jobs"]["refresh"]["steps"]
+    command = next(step["run"] for step in steps if step.get("name") == "Reconcile the catalog PR")
+    log = tmp_path / "gh.log"
+    fake = tmp_path / "gh"
+    fake.write_text('''#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$TEST_GH_LOG"
+case "$*" in
+  'api --method GET '*) printf '62\\n' ;;
+  'api '*) printf '%s\\n' "$TEST_PR_AUTHOR" ;;
+  'pr close 62 --repo example/fixture') ;;
+  *) exit 1 ;;
+esac
+''')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("TEST_GH_LOG", str(log))
+    monkeypatch.setenv("TEST_PR_AUTHOR", "github-actions[bot]")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/fixture")
+    monkeypatch.setenv("DEFAULT_BRANCH", "main")
+    monkeypatch.setenv("MAINTENANCE_BRANCH", "chore/postgres-catalog-refresh")
+    monkeypatch.setenv("PUBLISH_RESULT", "stale")
+
+    result = subprocess.run(["bash", "-c", command], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines()[-1] == "pr close 62 --repo example/fixture"
+
+    log.write_text("")
+    monkeypatch.setenv("TEST_PR_AUTHOR", "maintainer")
+    result = subprocess.run(["bash", "-c", command], text=True, capture_output=True)
+    assert result.returncode != 0
+    assert "pr close" not in log.read_text()
 
 
 def test_does_not_recreate_branch_deleted_immediately_before_push(
@@ -190,10 +243,12 @@ def test_full_refresh_publishes_production_outputs_once(checkout: Path) -> None:
     assert bugs["bugs"][0] == kept
     cve_rows = generate.render_cve_rows(json.loads((data / "cves.json").read_text()))
     bug_rows = generate.render_bug_rows(bugs)
-    version_rows = generate.render_version_rows(json.loads((data / "postgres_versions.json").read_text()))
+    versions = json.loads((data / "postgres_versions.json").read_text())
+    version_rows = generate.render_version_rows(versions)
+    eol_rows = generate.render_eol_major_rows(versions)
     for name in installers:
         path = checkout / name
-        path.write_text(generate.regenerate_one(path, cve_rows, bug_rows, version_rows))
+        path.write_text(generate.regenerate_one(path, cve_rows, bug_rows, version_rows, eol_rows))
     result = publish(checkout)
     assert (result.returncode, result.stdout.strip()) == (0, "changed"), result.stderr
     ref = git(checkout, "ls-remote", "origin", "refs/heads/chore/postgres-catalog-refresh").split()[0]
