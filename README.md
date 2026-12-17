@@ -72,34 +72,15 @@ See the [short upgrade guide](docs/health-checks/agent-prompts.md#upgrade-an-exi
 
 Need a database to try it out? [Create a Neon project](https://get.neon.com/5HwTAdh) and run pgFirstAid without setting up a PostgreSQL server yourself.
 
-1. Sign up, create a project, and choose a PostgreSQL version and region.
+1. Sign up and create a project with your preferred PostgreSQL version and region.
    Neon's Free plan works for trying pgFirstAid.
-2. Click **Connect**, select your database and its owner role, and turn off **Connection pooling** to get a direct connection string.
-   Keep the SSL options Neon includes.
-3. With Git and a current version of `psql` installed locally, paste this Bash block.
-   At the prompt, paste only the connection URI, without surrounding quotes or a `psql` prefix.
+2. In the Neon Console, click **Connect** and select your branch, database, and role.
+   The dialog provides a connection string and individual connection details for your PostgreSQL client.
+   For a direct connection, turn off **Connection pooling** and keep the SSL options Neon includes.
+3. Connect with your preferred client and follow [Install or upgrade](#install-or-upgrade) above to install pgFirstAid and run your first health check.
 
-   ```bash
-   (
-     set -euo pipefail
-     git clone https://github.com/randoneeringllc/pgFirstAid.git
-     cd pgFirstAid
-     read -r -s -p 'Paste your Neon connection URI: ' DATABASE_URL
-     printf '\n'
-     if [[ ! "$DATABASE_URL" =~ ^postgres(ql)?://[^[:space:]]+@[^/[:space:]]+/[^[:space:]]+$ ]]; then
-       printf '%s\n' 'Expected a PostgreSQL connection URI with credentials, host, and database.' >&2
-       exit 1
-     fi
-     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f pgFirstAid.sql
-     psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT * FROM pg_firstAid();'
-   )
-   ```
-
-The hidden prompt keeps your connection string out of shell history.
-The block stops on errors without changing your shell settings.
-Prefer a browser? Open Neon's **SQL Editor**, select your branch and database, paste and run the complete contents of [`pgFirstAid.sql`](pgFirstAid.sql), then run `SELECT * FROM pg_firstAid();`.
-pgFirstAid installs as a SQL function; no `CREATE EXTENSION` is needed.
-Some server-level checks have limited visibility on managed PostgreSQL, so review findings in that context.
+See [Neon's connection guide](https://neon.com/docs/connect/connect-from-any-app) for details.
+Keep your connection string private; it includes your database password.
 
 ### Example Output
 
