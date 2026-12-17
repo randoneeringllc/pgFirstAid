@@ -35,6 +35,39 @@ class ParseSyntheticTests(unittest.TestCase):
         entries = scraper.parse_pgdg_table(self.html)
         self.assertEqual(len(entries), 2)
 
+    def test_strict_parser_keeps_attributed_rows(self) -> None:
+        html = (self.html.replace('<table class="table table-striped">',
+                                  '<table id="advisories" class="table-striped table">')
+                .replace('<tbody>', '<tbody class="advisories">')
+                .replace('<tbody class="advisories">\n    <tr>',
+                         '<tbody class="advisories">\n    <tr class="entry" data-value="a > b">')
+                .replace('<td>18.5,', '<td class="version">18.5,'))
+        entries = scraper.parse_pgdg_table(html, majors={"15", "18"}, strict=True)
+        self.assertEqual([row["cve_id"] for row in entries], ["CVE-2026-19385", "CVE-2024-0985"])
+
+    def test_strict_parser_rejects_reference_id_disagreement(self) -> None:
+        html = self.html.replace('/support/security/CVE-2026-19385/',
+                                 '/support/security/CVE-2026-9999999/', 1)
+        with self.assertRaisesRegex(ValueError, "CVE reference"):
+            scraper.parse_pgdg_table(html, majors={"15"}, strict=True)
+
+    def test_strict_parser_rejects_malformed_attributed_row(self) -> None:
+        html = self.html.replace('</tbody>', '<tr class="entry"><td>Unexpected row</td></tr></tbody>')
+        with self.assertRaisesRegex(ValueError, "Malformed PGDG security index row"):
+            scraper.parse_pgdg_table(html, majors={"15"}, strict=True)
+
+    def test_strict_parser_rejects_invalid_columns_before_scope(self) -> None:
+        for affected, fixed in (
+            ("015", "15.6"), ("15.0", "15.0.6"), ("not a version", "15.6"),
+            ("13", "12.6"), ("13,", "13.6"),
+            ("15", "015.6"), ("15", "15.06"), ("15, 14", "15.6, 13.6"), ("15, 15", "15.6, 15.6"),
+        ):
+            with self.subTest(affected=affected, fixed=fixed):
+                html = (self.html.replace('<td>16, 15, 14</td>', f'<td>{affected}</td>')
+                        .replace('<td>16.2, 15.6, 14.11</td>', f'<td>{fixed}</td>'))
+                with self.assertRaisesRegex(ValueError, "CVE-2024-0985"):
+                    scraper.parse_pgdg_table(html, majors={"15"}, strict=True)
+
     def test_first_cve_ids_and_fixed_map(self) -> None:
         entries = scraper.parse_pgdg_table(self.html, majors={"15", "16", "17", "18"})
         first = entries[0]
@@ -55,6 +88,14 @@ class ParseSyntheticTests(unittest.TestCase):
         self.assertEqual(second["cve_id"], "CVE-2024-0985")
         # Source listed only 16, 15, 14: only 15 and 16 should appear.
         self.assertEqual(second["fixed_in"], {"15": 6, "16": 2})
+
+    def test_summary_decodes_entities_and_drops_tags(self) -> None:
+        html = self.html.replace(
+            "PostgreSQL pg_dump heap buffer overflow executes arbitrary code",
+            "PostgreSQL &quot;pg_dump&quot; <em>advisory</em> &amp; patch guidance",
+        )
+        self.assertEqual(scraper.parse_pgdg_table(html)[0]["summary"],
+                         'PostgreSQL "pg_dump" advisory & patch guidance')
 
     def test_summary_strips_more_details_link(self) -> None:
         entries = scraper.parse_pgdg_table(self.html)
@@ -215,14 +256,6 @@ class MergeIntoDataTests(unittest.TestCase):
             self.assertEqual(doc["cves"][0]["cve_id"], "CVE-NEW")
             # last_reviewed was bumped.
             self.assertTrue(doc["last_reviewed"])
-
-
-class StrigHtmlTests(unittest.TestCase):
-    def test_decodes_entities_and_drops_tags(self) -> None:
-        out = scraper._strip_html(
-            "<p>PostgreSQL &quot;pg_dump&quot; <em>leaks</em> files &amp; arbitrary code</p>"
-        )
-        self.assertEqual(out, 'PostgreSQL "pg_dump" leaks files & arbitrary code')
 
 
 class FetchIndexUrlTests(unittest.TestCase):

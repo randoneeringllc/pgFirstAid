@@ -2003,15 +2003,35 @@ union all
 union all
 -- INFO: Version and configuration
  select
-	'INFO' as severity,
+	case when eol then 'HIGH' else 'INFO' end as severity,
 	'System Info' as category,
 	'PostgreSQL Version' as check_name,
 	'System' as object_name,
 	'Current PostgreSQL version and basic configuration' as issue_description,
 	version() as current_value,
-	'Keep PostgreSQL updated and review configuration settings' as recommended_action,
+	case
+-- GENERATED versions BEGIN (do not edit; regenerate via tools/generate_cve_sql.py)
+        when current_setting('server_version_num')::int >= 100000 and current_setting('server_version_num')::int < 110000 then 'PostgreSQL 10 is end of life. Upgrade to a supported major.'
+        when current_setting('server_version_num')::int >= 110000 and current_setting('server_version_num')::int < 120000 then 'PostgreSQL 11 is end of life. Upgrade to a supported major.'
+        when current_setting('server_version_num')::int >= 120000 and current_setting('server_version_num')::int < 130000 then 'PostgreSQL 12 is end of life. Upgrade to a supported major.'
+        when current_setting('server_version_num')::int >= 130000 and current_setting('server_version_num')::int < 140000 then 'PostgreSQL 13 is end of life. Upgrade to a supported major.'
+        when current_setting('server_version_num')::int >= 140000 and current_setting('server_version_num')::int < 150000 then 'PostgreSQL 14 is end of life. Upgrade to a supported major.'
+        when current_setting('server_version_num')::int >= 150000 and current_setting('server_version_num')::int < 150020 then 'Upgrade to PostgreSQL 15.20'
+        when current_setting('server_version_num')::int >= 160000 and current_setting('server_version_num')::int < 160016 then 'Upgrade to PostgreSQL 16.16'
+        when current_setting('server_version_num')::int >= 170000 and current_setting('server_version_num')::int < 170012 then 'Upgrade to PostgreSQL 17.12'
+        when current_setting('server_version_num')::int >= 180000 and current_setting('server_version_num')::int < 180007 then 'Upgrade to PostgreSQL 18.7'
+-- GENERATED versions END
+        else 'Keep PostgreSQL updated and review configuration settings'
+ end as recommended_action,
 	'https://www.postgresql.org/docs/current/upgrading.html' as documentation_link,
-	5 as severity_order
+	case when eol then 2 else 5 end as severity_order
+ from (
+     select current_setting('server_version_num')::int / 10000 in (
+-- GENERATED eol_versions BEGIN (do not edit; regenerate via tools/generate_cve_sql.py)
+        10, 11, 12, 13, 14
+-- GENERATED eol_versions END
+     ) as eol
+ ) as support_status
 union all
 -- INFO: Installed Extensions
  select
@@ -2361,49 +2381,49 @@ union all
         ('CVE-2026-14662', 8.8, 'PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14662/'),
         ('CVE-2026-14662', 8.8, 'PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14662/'),
         ('CVE-2026-14662', 8.8, 'PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14662/'),
-        ('CVE-2026-14662', 8.8, 'PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14662/'),
+        ('CVE-2026-14662', 8.8, 'PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14662/'),
         ('CVE-2026-14664', 8.8, 'PostgreSQL regexp heap buffer overflow executes arbitrary code', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14664/'),
         ('CVE-2026-14664', 8.8, 'PostgreSQL regexp heap buffer overflow executes arbitrary code', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14664/'),
         ('CVE-2026-14664', 8.8, 'PostgreSQL regexp heap buffer overflow executes arbitrary code', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14664/'),
-        ('CVE-2026-14664', 8.8, 'PostgreSQL regexp heap buffer overflow executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14664/'),
+        ('CVE-2026-14664', 8.8, 'PostgreSQL regexp heap buffer overflow executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14664/'),
         ('CVE-2026-14669', 8.8, 'PostgreSQL to_char heap buffer overflow executes arbitrary code', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14669/'),
         ('CVE-2026-14669', 8.8, 'PostgreSQL to_char heap buffer overflow executes arbitrary code', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14669/'),
         ('CVE-2026-14669', 8.8, 'PostgreSQL to_char heap buffer overflow executes arbitrary code', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14669/'),
-        ('CVE-2026-14669', 8.8, 'PostgreSQL to_char heap buffer overflow executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14669/'),
+        ('CVE-2026-14669', 8.8, 'PostgreSQL to_char heap buffer overflow executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14669/'),
         ('CVE-2026-14670', 8.8, 'PostgreSQL plperl tied object heap buffer overflow executes arbitrary code', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14670/'),
         ('CVE-2026-14670', 8.8, 'PostgreSQL plperl tied object heap buffer overflow executes arbitrary code', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14670/'),
         ('CVE-2026-14670', 8.8, 'PostgreSQL plperl tied object heap buffer overflow executes arbitrary code', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14670/'),
-        ('CVE-2026-14670', 8.8, 'PostgreSQL plperl tied object heap buffer overflow executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14670/'),
+        ('CVE-2026-14670', 8.8, 'PostgreSQL plperl tied object heap buffer overflow executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14670/'),
         ('CVE-2026-14671', 8.8, 'PostgreSQL refint plan cache type confusion executes arbitrary code', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14671/'),
         ('CVE-2026-14671', 8.8, 'PostgreSQL refint plan cache type confusion executes arbitrary code', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14671/'),
         ('CVE-2026-14671', 8.8, 'PostgreSQL refint plan cache type confusion executes arbitrary code', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14671/'),
-        ('CVE-2026-14671', 8.8, 'PostgreSQL refint plan cache type confusion executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14671/'),
-        ('CVE-2026-14676', 8.8, 'PostgreSQL pg_stat_statements heap buffer overflow executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14676/'),
+        ('CVE-2026-14671', 8.8, 'PostgreSQL refint plan cache type confusion executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14671/'),
+        ('CVE-2026-14676', 8.8, 'PostgreSQL pg_stat_statements heap buffer overflow executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14676/'),
         ('CVE-2026-14677', 8.8, 'PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14677/'),
         ('CVE-2026-14677', 8.8, 'PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14677/'),
         ('CVE-2026-14677', 8.8, 'PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14677/'),
-        ('CVE-2026-14677', 8.8, 'PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14677/'),
+        ('CVE-2026-14677', 8.8, 'PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14677/'),
         ('CVE-2026-14680', 8.8, 'PostgreSQL type confusion via "internal" arguments', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14680/'),
         ('CVE-2026-14680', 8.8, 'PostgreSQL type confusion via "internal" arguments', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14680/'),
         ('CVE-2026-14680', 8.8, 'PostgreSQL type confusion via "internal" arguments', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14680/'),
-        ('CVE-2026-14680', 8.8, 'PostgreSQL type confusion via "internal" arguments', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14680/'),
+        ('CVE-2026-14680', 8.8, 'PostgreSQL type confusion via "internal" arguments', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14680/'),
         ('CVE-2026-15741', 8.8, 'PostgreSQL expression deparse allows SQL injection via EXTRACT argument', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-15741/'),
         ('CVE-2026-15741', 8.8, 'PostgreSQL expression deparse allows SQL injection via EXTRACT argument', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-15741/'),
         ('CVE-2026-15741', 8.8, 'PostgreSQL expression deparse allows SQL injection via EXTRACT argument', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-15741/'),
-        ('CVE-2026-15741', 8.8, 'PostgreSQL expression deparse allows SQL injection via EXTRACT argument', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-15741/'),
+        ('CVE-2026-15741', 8.8, 'PostgreSQL expression deparse allows SQL injection via EXTRACT argument', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-15741/'),
         ('CVE-2026-15742', 8.8, 'PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-15742/'),
         ('CVE-2026-15742', 8.8, 'PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-15742/'),
         ('CVE-2026-15742', 8.8, 'PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-15742/'),
-        ('CVE-2026-15742', 8.8, 'PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-15742/'),
-        ('CVE-2026-16238', 8.8, 'PostgreSQL type confusion in pg_restore_attribute_stats() executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-16238/'),
+        ('CVE-2026-15742', 8.8, 'PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-15742/'),
+        ('CVE-2026-16238', 8.8, 'PostgreSQL type confusion in pg_restore_attribute_stats() executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-16238/'),
         ('CVE-2026-16239', 8.8, 'Type confusion in cursor CLOSE + DECLARE executes arbitrary code via portal/cursor re-creation with different types', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-16239/'),
         ('CVE-2026-16239', 8.8, 'Type confusion in cursor CLOSE + DECLARE executes arbitrary code via portal/cursor re-creation with different types', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-16239/'),
         ('CVE-2026-16239', 8.8, 'Type confusion in cursor CLOSE + DECLARE executes arbitrary code via portal/cursor re-creation with different types', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-16239/'),
-        ('CVE-2026-16239', 8.8, 'Type confusion in cursor CLOSE + DECLARE executes arbitrary code via portal/cursor re-creation with different types', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-16239/'),
+        ('CVE-2026-16239', 8.8, 'Type confusion in cursor CLOSE + DECLARE executes arbitrary code via portal/cursor re-creation with different types', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-16239/'),
         ('CVE-2026-18408', 8.8, 'PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-18408/'),
         ('CVE-2026-18408', 8.8, 'PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-18408/'),
         ('CVE-2026-18408', 8.8, 'PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-18408/'),
-        ('CVE-2026-18408', 8.8, 'PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-18408/'),
+        ('CVE-2026-18408', 8.8, 'PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-18408/'),
         ('CVE-2026-18447', 8.8, 'PostgreSQL output parameter type confusion executes arbitrary code', 150000, 150020, 'https://www.postgresql.org/support/security/CVE-2026-18447/'),
         ('CVE-2026-18447', 8.8, 'PostgreSQL output parameter type confusion executes arbitrary code', 160000, 160016, 'https://www.postgresql.org/support/security/CVE-2026-18447/'),
         ('CVE-2026-18447', 8.8, 'PostgreSQL output parameter type confusion executes arbitrary code', 170000, 170012, 'https://www.postgresql.org/support/security/CVE-2026-18447/'),
@@ -2411,7 +2431,7 @@ union all
         ('CVE-2026-19385', 8.8, 'pg_dump heap buffer overflow executes arbitrary code', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-19385/'),
         ('CVE-2026-19385', 8.8, 'pg_dump heap buffer overflow executes arbitrary code', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-19385/'),
         ('CVE-2026-19385', 8.8, 'pg_dump heap buffer overflow executes arbitrary code', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-19385/'),
-        ('CVE-2026-19385', 8.8, 'pg_dump heap buffer overflow executes arbitrary code', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-19385/'),
+        ('CVE-2026-19385', 8.8, 'pg_dump heap buffer overflow executes arbitrary code', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-19385/'),
         ('CVE-2026-2004', 8.8, 'PostgreSQL intarray missing validation of type of input to selectivity estimator executes arbitrary code', 150000, 150016, 'https://www.postgresql.org/support/security/CVE-2026-2004/'),
         ('CVE-2026-2004', 8.8, 'PostgreSQL intarray missing validation of type of input to selectivity estimator executes arbitrary code', 160000, 160012, 'https://www.postgresql.org/support/security/CVE-2026-2004/'),
         ('CVE-2026-2004', 8.8, 'PostgreSQL intarray missing validation of type of input to selectivity estimator executes arbitrary code', 170000, 170008, 'https://www.postgresql.org/support/security/CVE-2026-2004/'),
@@ -2447,7 +2467,7 @@ union all
         ('CVE-2026-14679', 8.2, 'PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14679/'),
         ('CVE-2026-14679', 8.2, 'PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14679/'),
         ('CVE-2026-14679', 8.2, 'PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14679/'),
-        ('CVE-2026-14679', 8.2, 'PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14679/'),
+        ('CVE-2026-14679', 8.2, 'PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14679/'),
         ('CVE-2026-2007', 8.2, 'PostgreSQL pg_trgm heap buffer overflow writes pattern onto server memory', 180000, 180002, 'https://www.postgresql.org/support/security/CVE-2026-2007/'),
         ('CVE-2025-1094', 8.1, 'PostgreSQL quoting APIs miss neutralizing quoting syntax in text that fails encoding validation', 150000, 150011, 'https://www.postgresql.org/support/security/CVE-2025-1094/'),
         ('CVE-2025-1094', 8.1, 'PostgreSQL quoting APIs miss neutralizing quoting syntax in text that fails encoding validation', 160000, 160007, 'https://www.postgresql.org/support/security/CVE-2025-1094/'),
@@ -2463,11 +2483,11 @@ union all
         ('CVE-2026-14668', 8.1, 'PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-14668/'),
         ('CVE-2026-14668', 8.1, 'PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-14668/'),
         ('CVE-2026-14668', 8.1, 'PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-14668/'),
-        ('CVE-2026-14668', 8.1, 'PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-14668/'),
+        ('CVE-2026-14668', 8.1, 'PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-14668/'),
         ('CVE-2026-6464', 8.1, 'PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-6464/'),
         ('CVE-2026-6464', 8.1, 'PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-6464/'),
         ('CVE-2026-6464', 8.1, 'PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-6464/'),
-        ('CVE-2026-6464', 8.1, 'PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-6464/'),
+        ('CVE-2026-6464', 8.1, 'PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-6464/'),
         ('CVE-2024-0985', 8.0, 'Non-owner REFRESH MATERIALIZED VIEW CONCURRENTLY executes arbitrary SQL', 150000, 150006, 'https://www.postgresql.org/support/security/CVE-2024-0985/'),
         ('CVE-2024-0985', 8.0, 'Non-owner REFRESH MATERIALIZED VIEW CONCURRENTLY executes arbitrary SQL', 160000, 160002, 'https://www.postgresql.org/support/security/CVE-2024-0985/'),
         ('CVE-2026-116325', 8.0, 'PostgreSQL reindexdb index name quoting allows SQL injection', 170000, 170012, 'https://www.postgresql.org/support/security/CVE-2026-116325/'),
@@ -2491,7 +2511,7 @@ union all
         ('CVE-2026-6471', 7.2, 'Logical decoding can dlopen arbitrary file via choice of decoder plugin (REPLICATION privilege required)', 150000, 150019, 'https://www.postgresql.org/support/security/CVE-2026-6471/'),
         ('CVE-2026-6471', 7.2, 'Logical decoding can dlopen arbitrary file via choice of decoder plugin (REPLICATION privilege required)', 160000, 160015, 'https://www.postgresql.org/support/security/CVE-2026-6471/'),
         ('CVE-2026-6471', 7.2, 'Logical decoding can dlopen arbitrary file via choice of decoder plugin (REPLICATION privilege required)', 170000, 170011, 'https://www.postgresql.org/support/security/CVE-2026-6471/'),
-        ('CVE-2026-6471', 7.2, 'Logical decoding can dlopen arbitrary file via choice of decoder plugin (REPLICATION privilege required)', 180000, 180005, 'https://www.postgresql.org/support/security/CVE-2026-6471/'),
+        ('CVE-2026-6471', 7.2, 'Logical decoding can dlopen arbitrary file via choice of decoder plugin (REPLICATION privilege required)', 180000, 180006, 'https://www.postgresql.org/support/security/CVE-2026-6471/'),
         ('CVE-2026-6476', 7.2, 'PostgreSQL pg_createsubscriber allows SQL injection via subscription name', 170000, 170010, 'https://www.postgresql.org/support/security/CVE-2026-6476/'),
         ('CVE-2026-6476', 7.2, 'PostgreSQL pg_createsubscriber allows SQL injection via subscription name', 180000, 180004, 'https://www.postgresql.org/support/security/CVE-2026-6476/')
 -- GENERATED cves END

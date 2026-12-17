@@ -1,9 +1,22 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from pgfirstaid_pytest import TestConfig as PgConfig
 from pgfirstaid_pytest import connect
+
+
+def _with_version_parameter(query: str) -> str:
+    return query.replace("%", "%%").replace("current_setting('server_version_num')", "%s")
+
+
+@pytest.mark.integration
+def test_backup_query_preserves_percent_bearing_summary(config: PgConfig) -> None:
+    query = "SELECT current_setting('server_version_num')::int, 'Fix crash at 100% CPU'"
+    with connect(config) as conn, conn.cursor() as cur:
+        cur.execute(_with_version_parameter(query), (180006,))
+        assert cur.fetchone() == (180006, "Fix crash at 100% CPU")
 
 
 @pytest.mark.integration
@@ -15,8 +28,11 @@ from pgfirstaid_pytest import connect
 def test_backup_advisory_at_fix_boundary(
     config: PgConfig, sql_file: str, major: int, fixed_version: int
 ) -> None:
-    path = Path(__file__).resolve().parents[4] / sql_file
-    sql = path.read_text()
+    root = Path(__file__).resolve().parents[4]
+    versions = json.loads((root / "data/postgres_versions.json").read_text())
+    if not versions[str(major)]["supported"]:
+        pytest.skip(f"PostgreSQL {major} advisory coverage ended at EOL")
+    sql = (root / sql_file).read_text()
     start = sql.index("with issue_data(")
     end = (
         sql.index(";\n-- Return results", start)
@@ -24,7 +40,7 @@ def test_backup_advisory_at_fix_boundary(
         else sql.index(")\n) health_results", start)
     )
     # Supply only the version so each boundary runs on any PostgreSQL test server.
-    query = sql[start:end].replace("current_setting('server_version_num')", "%s")
+    query = _with_version_parameter(sql[start:end])
     backup_id = f"PG{major}-INCR-BACKUP-STALE-VISIBILITY-MAP-11"
     unrelated_id = f"PG{major}-MEMOIZE-WRONG-RESULTS-10"
     next_major = (major + 1) * 10000

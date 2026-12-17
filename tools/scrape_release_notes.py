@@ -25,13 +25,14 @@ Caveats: the release-notes catalog is fundamentally noisier than the CVE
 catalog: each minor has ~50-200 listitems. We rely on keyword severity
 filtering plus a per-major top-N cap to keep the proposal list reviewable.
 
-No external deps: urllib.request + stdlib re. Same SSL-CA resolution as
+No external dependencies. Same SSL-CA resolution as
 tools/scrape_pgdg.py.
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 from html import unescape
 import json
@@ -40,6 +41,11 @@ import re
 import sys
 import urllib.request
 from pathlib import Path
+
+if __package__:
+    from . import pgdg_html
+else:
+    import pgdg_html
 
 PGDG_RELEASE_INDEX = "https://www.postgresql.org/docs/release/"
 PGDG_DOCS_BASE = "https://www.postgresql.org/docs"
@@ -190,7 +196,7 @@ def _fetch(url: str, timeout: float = 30.0, user_agent: str = DEFAULT_USER_AGENT
 
 # ---------- Release index ----------
 
-_VERSION_LINK_RE = re.compile(r'<a[^>]*href="(/docs/release/(\d+)\.(\d+)/?)"[^>]*>')
+_VERSION_LINK_RE = re.compile(r"/docs/release/([1-9][0-9]*)\.(0|[1-9][0-9]*)/?")
 
 
 def list_recent_releases(
@@ -205,7 +211,11 @@ def list_recent_releases(
     """
     found: dict[str, list[str]] = {m: [] for m in majors}
     majors_set = set(majors)
-    for path, major, minor in _VERSION_LINK_RE.findall(html):
+    for anchor in pgdg_html.parse(html).descendants("a"):
+        match = _VERSION_LINK_RE.fullmatch(anchor.attrs.get("href") or "")
+        if not match:
+            continue
+        major, minor = match.groups()
         if major not in majors_set:
             continue
         if minor not in found[major]:
@@ -213,6 +223,52 @@ def list_recent_releases(
     for entries in found.values():
         entries.sort(key=lambda m: int(m))
     return found
+
+
+def parse_release_index(html: str, majors: set[str]) -> dict[str, set[int]]:
+    archives = [node for node in pgdg_html.parse(html).descendants("div")
+                if node.attrs.get("id") == "release-notes"]
+    if len(archives) != 1 or not archives[0].closed:
+        raise ValueError("Missing or incomplete PostgreSQL release archive")
+    published: dict[str, set[int]] = {}
+    for section in archives[0].descendants("details"):
+        if not section.has_class("release-notes-list"):
+            continue
+        children = list(section.children())
+        if not children or children[0].tag != "summary":
+            raise ValueError("Missing PostgreSQL release archive version heading")
+        heading = children[0].text()
+        if heading == "Postgres95":
+            continue
+        match = re.fullmatch(r"PostgreSQL ([1-9][0-9]*(?:\.[0-9]+)?)", heading)
+        if not match:
+            raise ValueError(f"Unexpected PostgreSQL release archive heading: {heading!r}")
+        major = match[1]
+        if major not in majors:
+            continue
+        if (major in published or [node.tag for node in children] != ["summary", "ul"]
+                or not section.complete() or section.has_direct_text()
+                or children[1].has_direct_text()):
+            raise ValueError(f"Malformed PostgreSQL {major} release archive section")
+        minors: set[int] = set()
+        for row in children[1].children():
+            anchors = list(row.children())
+            if (row.tag != "li" or row.has_direct_text() or len(anchors) != 1
+                    or anchors[0].tag != "a"):
+                raise ValueError(f"Malformed PostgreSQL {major} release archive row")
+            anchor = anchors[0]
+            href = anchor.attrs.get("href") or ""
+            target = _VERSION_LINK_RE.fullmatch(href)
+            if not target or target[1] != major or anchor.text() != f"{target[1]}.{target[2]}":
+                raise ValueError(f"Contradictory PostgreSQL {major} release link: {anchor.text()!r} to {href!r}")
+            minor = int(target[2])
+            if minor in minors:
+                raise ValueError(f"Duplicate PostgreSQL release {major}.{minor}")
+            minors.add(minor)
+        published[major] = minors
+    if missing := majors - published.keys():
+        raise ValueError(f"Missing PostgreSQL release archive sections: {', '.join(sorted(missing))}")
+    return published
 
 
 # ---------- Per-release page parsing ----------
@@ -227,7 +283,10 @@ _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 # Only parenthesized CVE refs count as an item's own CVE attribution; bare
 # inline mentions ("same type of problem as CVE-XXXX") are cross-references.
-_CVE_ATTRIBUTION_RE = re.compile(r"\((CVE-\d{4}-\d{4,7})\)")
+_CVE_ID = r"CVE-\d{4}-\d{4,7}"
+_CVE_ATTRIBUTION_RE = re.compile(
+    rf"\(\s*({_CVE_ID}(?:(?:\s*[,;]\s*(?:and\s+)?|\s+and\s+){_CVE_ID})*)\s*\)"
+)
 _ISSUE_MAJOR_RE = re.compile(r"^PG(\d+)-")
 
 
@@ -244,7 +303,7 @@ _KNOWN_CREDITS = frozenset({
 
 
 def _clean_summary(summary: str) -> str:
-    text = _WHITESPACE_RE.sub(" ", unescape(summary)).rstrip(" §").strip()
+    text = _WHITESPACE_RE.sub(" ", summary).rstrip(" §").strip()
     credit = re.search(r"\s+\(([^()]+)\)$", text)
     if credit and all(name.strip() in _KNOWN_CREDITS for name in credit[1].split(",")):
         return text[:credit.start()]
@@ -252,7 +311,7 @@ def _clean_summary(summary: str) -> str:
 
 
 def _norm_summary(summary: str) -> str:
-    return _clean_summary(summary).lower()
+    return _clean_summary(unescape(summary)).lower()
 
 
 def _strip_tags(html_text: str) -> str:
@@ -280,31 +339,110 @@ def parse_release_page(html: str, *, major: str, minor: str, doc_link: str) -> l
         first_p = _FIRST_P_RE.search(body)
         if not first_p:
             continue
-        summary = _clean_summary(_strip_tags(first_p.group(1)))
+        summary = _clean_summary(unescape(_strip_tags(first_p.group(1))))
         if not summary:
             continue
 
-        # Stable identifier: commit hash if any, else summary hash.
         commit_match = _COMMIT_LINK_RE.search(body)
-        if commit_match:
-            issue_id = f"PG{major}-{commit_match.group(1)[:9]}"
-        else:
-            digest = hashlib.sha1(summary.encode("utf-8")).hexdigest()[:8]
-            issue_id = f"PG{major}-FIX-{digest}"
-
-        severity = _classify(summary)
-
-        entries.append({
-            "issue_id": issue_id,
-            "summary": summary,
-            "doc_link": doc_link,
-            "fixed_in_minor": int(minor),
-            # Internal fields: stripped by to_json_format.
-            "_severity": severity,
-            "_commit": commit_match.group(1) if commit_match else None,
-            "_cve_refs": _CVE_ATTRIBUTION_RE.findall(body),
-        })
+        details = unescape(_strip_tags(body))
+        entries.append(_release_entry(summary, details, commit_match[1] if commit_match else None,
+                                      major=major, minor=int(minor), doc_link=doc_link))
     return entries
+
+
+def _release_entry(
+    summary: str, details: str, commit: str | None, *, major: str, minor: int, doc_link: str,
+) -> dict:
+    if commit:
+        issue_id = f"PG{major}-{commit[:9]}"
+    else:
+        digest = hashlib.sha1(summary.encode("utf-8")).hexdigest()[:8]
+        issue_id = f"PG{major}-FIX-{digest}"
+    return {
+        "issue_id": issue_id,
+        "summary": summary,
+        "doc_link": doc_link,
+        "fixed_in_minor": minor,
+        "_severity": _classify(summary),
+        "_details": details,
+        "_commit": commit,
+        "_cve_refs": [cve for group in _CVE_ATTRIBUTION_RE.findall(details)
+                      for cve in re.findall(_CVE_ID, group)],
+    }
+
+
+_COMMIT_URL_RE = re.compile(r"https://postgr\.es/c/([0-9a-f]{6,})")
+_CHANGES_TITLE_RE = re.compile(r"(?:[A-Z]\.[0-9]+\.[0-9]+\. )?Changes(?: #)?")
+_DOCBOOK_ID_RE = re.compile(r"id-1(?:\.[0-9]+)+")
+_UNPUBLISHED_RE = re.compile(
+    r"(?:Note: )?(?:PostgreSQL )?([1-9][0-9]*)\.(0|[1-9][0-9]*) was never released"
+    r"(?:, due to a regression discovered post-wrap)?\.", re.IGNORECASE,
+)
+
+
+@dataclass
+class Patch:
+    entries: list[dict]
+    unpublished: set[tuple[str, int]]
+
+
+def parse_release_patch(html: str, *, major: str, minor: int, doc_link: str) -> Patch:
+    version = f"{major}.{minor}"
+    release_id = f"RELEASE-{major}-{minor}"
+    sections = [node for node in pgdg_html.parse(html).descendants("div")
+                if node.has_class("sect1") and re.fullmatch(r"RELEASE-[0-9-]+", node.attrs.get("id") or "")]
+    if len(sections) != 1 or sections[0].attrs.get("id") != release_id:
+        raise ValueError(f"Unexpected PostgreSQL {version} release identity: {doc_link}")
+    section = sections[0]
+    titles = list(section.descendants("h2"))
+    if (len(titles) != 1 or not titles[0].complete()
+            or not re.fullmatch(rf"(?:[A-Z]\.[0-9]+\. )?Release {re.escape(version)}(?: #)?", titles[0].text())):
+        raise ValueError(f"Unexpected PostgreSQL {version} release title: {doc_link}")
+
+    changes = [node for node in section.children("div") if node.has_class("sect2")
+               for titlepage in node.children("div") if titlepage.has_class("titlepage")
+               for heading in titlepage.descendants("h3") if _CHANGES_TITLE_RE.fullmatch(heading.text())]
+    if len(changes) != 1 or not section.closed or not changes[0].complete():
+        raise ValueError(f"Missing or incomplete PostgreSQL {version} Changes section: {doc_link}")
+    changes_section = changes[0]
+    changes_id = changes_section.attrs.get("id") or ""
+    if changes_id != f"{release_id}-CHANGES" and not _DOCBOOK_ID_RE.fullmatch(changes_id):
+        raise ValueError(f"Unexpected PostgreSQL {version} Changes identity: {doc_link}")
+
+    entries: list[dict] = []
+    covered_items = 0
+    malformed = f"Malformed PostgreSQL {version} Changes records: {doc_link}"
+    if changes_section.has_direct_text():
+        raise ValueError(malformed)
+    blocks = list(changes_section.children())
+    if (not blocks or blocks[0].tag != "div" or not blocks[0].has_class("titlepage")
+            or any(block.tag != "div" or not block.has_class("itemizedlist") for block in blocks[1:])):
+        raise ValueError(malformed)
+    for block in blocks[1:]:
+        lists = list(block.children())
+        if (len(lists) != 1 or lists[0].tag != "ul" or not lists[0].has_class("itemizedlist")
+                or block.has_direct_text() or lists[0].has_direct_text()):
+            raise ValueError(malformed)
+        items = list(lists[0].children())
+        if not items:
+            raise ValueError(malformed)
+        for item in items:
+            title = next(item.children(), None)
+            if (item.tag != "li" or not item.has_class("listitem") or item.has_direct_text()
+                    or title is None or title.tag != "p" or not (summary := _clean_summary(title.text()))):
+                raise ValueError(malformed)
+            commit = next((match[1] for anchor in item.descendants("a")
+                           if (match := _COMMIT_URL_RE.fullmatch(anchor.attrs.get("href") or ""))), None)
+            entry = _release_entry(summary, item.text(), commit, major=major, minor=minor, doc_link=doc_link)
+            if commit:
+                entry["issue_id"] = f"PG{major}-{commit}"
+            entries.append(entry)
+            covered_items += 1 + sum(1 for _ in item.descendants("li"))
+    if not entries or covered_items != sum(1 for _ in changes_section.descendants("li")):
+        raise ValueError(malformed)
+    claims = {(match[1], int(match[2])) for p in section.children("p")
+              if p.complete() and (match := _UNPUBLISHED_RE.fullmatch(p.text()))}
+    return Patch(entries, claims)
 
 
 # ---------- Filtering ----------

@@ -18,6 +18,7 @@ from psycopg2.extensions import TRANSACTION_STATUS_INTRANS
 from psycopg2.extensions import connection as PgConnection
 
 ROOT = Path(__file__).resolve().parents[1]
+INSTALLERS = ["pgFirstAid.sql", "view_pgFirstAid.sql", "view_pgFirstAid_managed.sql"]
 sys.path.insert(0, str(ROOT / "tools"))
 from sql_installer import unwrap_installer, wrap_installer
 
@@ -181,30 +182,46 @@ def test_unmarked_v1_pool_debris_is_preserved(db: PgConnection, upgrade: bool) -
     )
 
 
-@pytest.mark.parametrize(
-    "installer",
-    ["pgFirstAid.sql", "view_pgFirstAid.sql", "view_pgFirstAid_managed.sql"],
-)
+@pytest.mark.parametrize("installer", INSTALLERS)
+def test_standalone_installer_installs_and_queries(db: PgConnection, installer: str) -> None:
+    run(db, (ROOT / installer).read_text())
+    target = "pg_firstaid()" if installer == "pgFirstAid.sql" else "v_pgfirstaid"
+    assert value(db, f"SELECT count(*) FROM {target} WHERE agent_prompt IS NOT NULL")
+
+
+@pytest.mark.parametrize("installer", INSTALLERS)
 def test_cve_delimiter_collision_installs_and_queries(
     db: PgConnection, tmp_path: Path, installer: str
 ) -> None:
     import generate_cve_sql as generator
 
     cves = json.loads((ROOT / "data/cves.json").read_text())
-    cves["cves"][0]["summary"] = (
-        "Quoted 'data' $pgfirstaid_install$ $pgfirstaid_install_1$\n"
+    major, minor = divmod(int(value(db, "SHOW server_version_num")), 10000)
+    summary = (
+        "Quoted 'data' $$ $pgfirstaid_main$ $pgfirstaid_install$ $pgfirstaid_install_1$\n"
         "END;\n$pgfirstaid_install$;\n-- still quoted CVE data"
     )
+    cve_id = "CVE-9999-0001"
+    cves["cves"].append({
+        "cve_id": cve_id,
+        "cvss": 7.5,
+        "summary": summary,
+        "fixed_in": {str(major): minor + 1},
+        "doc_link": "https://example.com/test-advisory",
+    })
     bugs = json.loads((ROOT / "data/known_bugs.json").read_text())
     path = tmp_path / installer
     path.write_bytes((ROOT / installer).read_bytes())
     rendered = generator.regenerate_one(
         path, generator.render_cve_rows(cves), generator.render_bug_rows(bugs)
     )
-    assert "DO $pgfirstaid_install_2$\nBEGIN\n" in rendered
+    outer_tag = rendered.splitlines()[1].removeprefix("DO ").encode()
+    assert outer_tag not in unwrap_installer(rendered.encode())
     run(db, rendered)
     target = "pg_firstaid()" if installer == "pgFirstAid.sql" else "v_pgfirstaid"
-    assert value(db, f"SELECT count(*) FROM {target} WHERE agent_prompt IS NOT NULL")
+    assert value(
+        db, f"SELECT issue_description FROM {target} WHERE object_name = %s", (cve_id,)
+    ) == f"CVSS 7.5: {summary}"
 
 
 def test_same_file_upgrades_known_eight_columns(db: PgConnection) -> None:

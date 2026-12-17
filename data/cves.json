@@ -428,7 +428,7 @@
       "summary": "PostgreSQL tsvector and tsquery undersize allocations, via integer wraparound",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14662/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -440,7 +440,7 @@
       "summary": "PostgreSQL regexp heap buffer overflow executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14664/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -452,7 +452,7 @@
       "summary": "PostgreSQL to_char heap buffer overflow executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14669/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -464,7 +464,7 @@
       "summary": "PostgreSQL plperl tied object heap buffer overflow executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14670/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -476,7 +476,7 @@
       "summary": "PostgreSQL refint plan cache type confusion executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14671/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -488,7 +488,7 @@
       "summary": "PostgreSQL pg_stat_statements heap buffer overflow executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14676/",
       "fixed_in": {
-        "18": 5
+        "18": 6
       }
     },
     {
@@ -497,7 +497,7 @@
       "summary": "PostgreSQL 32-bit pltcl and plperl undersize allocations, via integer wraparound",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14677/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -509,7 +509,7 @@
       "summary": "PostgreSQL type confusion via \"internal\" arguments",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14680/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -521,7 +521,7 @@
       "summary": "PostgreSQL expression deparse allows SQL injection via EXTRACT argument",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-15741/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -533,7 +533,7 @@
       "summary": "PostgreSQL fuzzystrmatch writes effectively-arbitrary addresses, via integer wraparound",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-15742/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -545,7 +545,7 @@
       "summary": "PostgreSQL type confusion in pg_restore_attribute_stats() executes arbitrary code",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-16238/",
       "fixed_in": {
-        "18": 5
+        "18": 6
       }
     },
     {
@@ -557,7 +557,7 @@
         "15": 19,
         "16": 15,
         "17": 11,
-        "18": 5
+        "18": 6
       }
     },
     {
@@ -566,7 +566,7 @@
       "summary": "PostgreSQL psql \\unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-18408/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -593,7 +593,7 @@
         "15": 19,
         "16": 15,
         "17": 11,
-        "18": 5
+        "18": 6
       }
     },
     {
@@ -698,7 +698,7 @@
       "summary": "PostgreSQL stack buffer overflow in argument match writes 0x0 and 0x1 to server memory",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14679/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -754,7 +754,7 @@
       "summary": "PostgreSQL ctid type confusion in selectivity estimator discloses derivative of arbitrary read",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-14668/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -766,7 +766,7 @@
       "summary": "PostgreSQL psql COPY FROM STDIN early failure processes data lines as psql commands",
       "doc_link": "https://www.postgresql.org/support/security/CVE-2026-6464/",
       "fixed_in": {
-        "18": 5,
+        "18": 6,
         "17": 11,
         "16": 15,
         "15": 19
@@ -865,7 +865,7 @@
         "15": 19,
         "16": 15,
         "17": 11,
-        "18": 5
+        "18": 6
       }
     },
     {

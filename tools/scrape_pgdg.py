@@ -19,10 +19,7 @@ Inclusion rule (project policy):
   - CVSS v3 base score must be >= 7.0 (--min-cvss 7.0).
   - Skip CVEs already in data/cves.json.
 
-No external deps: uses urllib.request + stdlib re. The HTML is small and
-table-uniform, so we regex over the rendered page rather than depend on
-BeautifulSoup. The HTML structure can shift if PGDG redesigns: when that
-happens, the unit-test fixtures will catch it and we'll tighten the regex.
+No external dependencies: uses urllib.request and the standard HTML parser.
 """
 
 from __future__ import annotations
@@ -35,6 +32,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
+if __package__:
+    from . import pgdg_html
+else:
+    import pgdg_html
+
 PGDG_URL = "https://www.postgresql.org/support/security/?cve=title"
 PGDG_BASE = "https://www.postgresql.org"
 
@@ -46,126 +48,111 @@ DEFAULT_MAJORS = ["15", "16", "17", "18"]
 DEFAULT_USER_AGENT = "pgFirstAid-scraper/0.1 (+https://github.com/bringnow/pgFirstAid)"
 
 
-# ---------- HTML helper ----------
-
-def _strip_html(s: str) -> str:
-    """Drop tags, decode common entities, collapse whitespace."""
-    s = re.sub(r"<[^>]+>", "", s)
-    s = (s.replace("&amp;", "&")
-           .replace("&lt;", "<")
-           .replace("&gt;", ">")
-           .replace("&quot;", '"')
-           .replace("&#39;", "'")
-           .replace("&nbsp;", " "))
-    return re.sub(r"\s+", " ", s).strip()
-
-
 # ---------- Parsing ----------
 
-# PGDG index page renders the CVE catalog as the first <table class="table
-# table-striped"> with a <thead>/<tbody> pair. We capture the table body and
-# pull each <tr>; each row has exactly 5 <td> cells.
-_TABLE_BODY_RE = re.compile(
-    r'<table class="table table-striped">\s*<thead>.*?</thead>\s*<tbody>(.*?)</tbody>\s*</table>',
-    re.DOTALL,
-)
-_ROW_RE = re.compile(r"<tr>(.*?)</tr>", re.DOTALL)
-_TD_RE = re.compile(r"<td[^>]*>(.*?)</td>", re.DOTALL)
-
-_CVE_LINK_RE = re.compile(r'href="(/support/security/(CVE-\d{4}-\d+)/)"')
-_CVSS_RE = re.compile(
-    r'href="https://nvd\.nist\.gov/vuln-metrics[^"]*"[^>]*>([0-9.]+)</a>'
-)
-_VERSION_RE = re.compile(r"^(\d+)\.(\d+)$")
+PGDG_MAJOR_RE = re.compile(r"[1-9][0-9]+|[1-9]\.(?:0|[1-9][0-9]*)")
+_CVE_LINK_RE = re.compile(r"/support/security/(CVE-[0-9]{4}-[0-9]+)/")
+_CVSS_LINK_PREFIX = "https://nvd.nist.gov/vuln-metrics/"
+_SECURITY_HEADERS = ["Reference", "Affected", "Fixed", "Component & CVSS v3 Base Score", "Description"]
 
 
-def parse_pgdg_table(html_text: str, *, majors: set[str] | None = None) -> list[dict]:
-    """Parse the PGDG security index and return one dict per CVE entry.
-
-    If `majors` is provided, only entries whose `fixed_in` map contains at
-    least one of those majors are kept. Without it, the function preserves
-    every entry whose `fixed_in` has any major. The caller is expected to
-    apply any severity / major-scope filter separately.
-
-    Returned dict shape:
-      {
-        "cve_id":     "CVE-YYYY-NNNN",
-        "cvss":       float,
-        "summary":    str,                # one-line description from the index
-        "doc_link":   "https://www.postgresql.org/support/security/CVE-YYYY-NNNN/",
-        "fixed_in":   {"15": 19, "16": 15, "17": 11, "18": 5},  # subset for our majors
-        "affected":   ["15","16","17","18"],  # raw major list (debug)
-        "fixed_raw":  ["15.19","16.15",...], # raw version list (debug)
-      }
-    """
-    m = _TABLE_BODY_RE.search(html_text)
-    if not m:
+def parse_pgdg_table(
+    html_text: str, *, majors: set[str] | None = None, strict: bool = False,
+) -> list[dict]:
+    """Parse PGDG advisories, returning fixed-version mappings for the requested majors."""
+    table = next((node for node in pgdg_html.parse(html_text).descendants("table")
+                  if node.has_class("table") and node.has_class("table-striped")), None)
+    if table is None:
         raise RuntimeError("PGDG index table not found; markup may have changed")
-    body = m.group(1)
+    bodies = list(table.children("tbody"))
+    if strict:
+        malformed = "Malformed PGDG security index table"
+        if [child.tag for child in table.children()] != ["thead", "tbody"]:
+            raise ValueError(malformed)
+        head, body = table.children()
+        header_rows = list(head.children())
+        if (
+            not table.closed or table.has_direct_text()
+            or not head.complete() or head.has_direct_text()
+            or not body.closed or body.has_direct_text()
+            or len(header_rows) != 1 or header_rows[0].tag != "tr" or header_rows[0].has_direct_text()
+        ):
+            raise ValueError(malformed)
+        headers = list(header_rows[0].children())
+        if any(cell.tag != "th" for cell in headers) or [cell.text() for cell in headers] != _SECURITY_HEADERS:
+            raise ValueError(malformed)
 
     entries: list[dict] = []
-    for row_match in _ROW_RE.finditer(body):
-        cells = _TD_RE.findall(row_match.group(1))
-        if len(cells) != 5:
-            continue  # skip thead/sub-header rows / malformed rows
-
-        # ----- Cell 0: Reference -----
-        cve_m = _CVE_LINK_RE.search(cells[0])
-        if not cve_m:
+    seen: set[str] = set()
+    for row in (row for body in bodies for row in body.children()):
+        cells = list(row.children())
+        if (row.tag != "tr" or len(cells) != 5 or any(cell.tag != "td" for cell in cells)
+                or (strict and (not row.complete() or row.has_direct_text() or any(row.descendants("tr"))))):
+            if strict:
+                raise ValueError("Malformed PGDG security index row: expected five cells")
             continue
-        cve_id = cve_m.group(2)
-        doc_link = PGDG_BASE + cve_m.group(1)
-
-        # ----- Cell 1: Affected majors -----
-        affected_str = _strip_html(cells[1])
-        affected_majors = [m.strip() for m in affected_str.split(",") if m.strip()]
-        if not affected_majors:
+        references = [(anchor, match) for anchor in cells[0].descendants("a")
+                      if (match := _CVE_LINK_RE.fullmatch(anchor.attrs.get("href") or ""))]
+        if strict and (len(references) != 1 or references[0][0].text() != references[0][1][1]):
+            raise ValueError("Malformed PGDG security index row: missing or contradictory CVE reference")
+        if not references:
             continue
+        _, ref = references[0]
+        cve_id = ref[1]
+        if strict and any(
+            match[1] != cve_id for anchor in cells[4].descendants("a")
+            if (match := _CVE_LINK_RE.fullmatch(anchor.attrs.get("href") or ""))
+            and anchor.text().casefold() == "more details"
+        ):
+            raise ValueError(f"Contradictory CVE reference in details for {cve_id}")
+        if strict and cve_id in seen:
+            raise ValueError(f"Duplicate PGDG advisory for {cve_id}")
+        seen.add(cve_id)
 
-        # ----- Cell 2: Fixed versions (positional to Affected) -----
-        fixed_str = _strip_html(cells[2])
-        fixed_versions = [m.strip() for m in fixed_str.split(",") if m.strip()]
-        if len(fixed_versions) != len(affected_majors):
-            # Out-of-sync table; bail on this row rather than mis-map.
-            continue
+        affected = [value.strip() for value in cells[1].text().split(",")]
+        fixed = [value.strip() for value in cells[2].text().split(",")]
+        if strict:
+            if (any(not PGDG_MAJOR_RE.fullmatch(major) for major in affected)
+                    or len(set(affected)) != len(affected)):
+                raise ValueError(f"Invalid affected majors for {cve_id}")
+            if len(affected) != len(fixed):
+                raise ValueError(f"Mismatched affected and fixed columns for {cve_id}")
+        else:
+            affected = [major for major in affected if major]
+            fixed = [version for version in fixed if version]
+            if len(affected) != len(fixed):
+                continue
 
         fixed_in: dict[str, int] = {}
-        for major, version in zip(affected_majors, fixed_versions):
-            if majors is not None and major not in majors:
-                continue  # skip majors outside the caller's scope
-            vm = _VERSION_RE.match(version)
-            if not vm or int(vm.group(1)) != int(major):
-                continue  # malformed "X.Y" or major/version mismatch in upstream table
-            fixed_in[major] = int(vm.group(2))
+        for major, version in zip(affected, fixed):
+            prefix, _, minor = version.rpartition(".")
+            if prefix != major or not re.fullmatch(r"0|[1-9][0-9]*", minor):
+                if strict:
+                    raise ValueError(f"Invalid fixed version for {cve_id}: {version!r} (affected major {major})")
+                continue
+            if majors is None or major in majors:
+                fixed_in[major] = int(minor)
 
-        if not fixed_in:
-            continue  # no impact on PG 15-18
-
-        # ----- Cell 3: Component + CVSS score -----
-        cvss_m = _CVSS_RE.search(cells[3])
-        if not cvss_m:
+        score = next((anchor.text() for anchor in cells[3].descendants("a")
+                      if (anchor.attrs.get("href") or "").startswith(_CVSS_LINK_PREFIX)), "")
+        cvss = float(score) if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", score) else -1.0
+        summary = re.sub(r"\s*more details\s*$", "", cells[4].text(), flags=re.IGNORECASE)
+        if not summary or not 0.0 <= cvss <= 10.0:
+            if strict:
+                raise ValueError(f"Incomplete PGDG advisory for {cve_id}: missing description or invalid score")
             continue
-        try:
-            cvss = float(cvss_m.group(1))
-        except ValueError:
-            continue
-
-        # ----- Cell 4: Description -----
-        summary = _strip_html(cells[4])
-        summary = re.sub(r"\s*more details\s*$", "", summary, flags=re.IGNORECASE)
-        if not summary:
-            continue
-
-        entries.append({
-            "cve_id": cve_id,
-            "cvss": cvss,
-            "summary": summary,
-            "doc_link": doc_link,
-            "fixed_in": fixed_in,
-            # Internal fields for downstream tooling (the writer strips these).
-            "_affected": affected_majors,
-            "_fixed_raw": fixed_versions,
-        })
+        if fixed_in:
+            entries.append({
+                "cve_id": cve_id,
+                "cvss": cvss,
+                "summary": summary,
+                "doc_link": PGDG_BASE + ref[0],
+                "fixed_in": fixed_in,
+                "_affected": affected,
+                "_fixed_raw": fixed,
+            })
+    if strict and not entries:
+        raise ValueError("PGDG security index contains no in-scope advisories")
     return entries
 
 

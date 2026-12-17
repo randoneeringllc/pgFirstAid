@@ -198,9 +198,6 @@ def test_pr_workflow_guard_is_trusted_base_only():
 
 
 def test_pr_workflow_guard_fetches_scraper_workflows():
-    # The two scraper workflows grant contents: write + pull-requests: write.
-    # The trusted guard must fetch them so the verifier evaluates the PR version,
-    # not the base-branch copy.
     workflow = (WORKFLOW_DIR / "pr-workflow-guard.yml").read_text()
     fetch_step = workflow.split("Fetch PR workflow files as data", 1)[1].split(
         "\n      - name:", 1
@@ -240,6 +237,38 @@ def test_pgdg_cve_scraper_uses_pinned_uv():
     _assert_pinned_uv_install(
         (WORKFLOW_DIR / "pgdg-cve-scraper.yml").read_text()
     )
+
+
+def test_catalog_has_one_scheduled_publisher():
+    old = yaml.safe_load((WORKFLOW_DIR / "pgdg-cve-scraper.yml").read_text())
+    current = yaml.safe_load((WORKFLOW_DIR / "release-notes-scout.yml").read_text())
+    assert set(old.get(True) or old.get("on")) == {"workflow_dispatch"}
+    assert old["permissions"] == {}
+    assert all(not job.get("permissions") for job in old["jobs"].values())
+    assert set(current.get(True) or current.get("on")) == {"schedule", "workflow_dispatch"}
+
+
+def test_release_notes_scout_preflights_generated_installers_before_publishing():
+    workflow = yaml.safe_load((WORKFLOW_DIR / "release-notes-scout.yml").read_text())
+    steps = workflow["jobs"]["refresh"]["steps"]
+    names = [step.get("name") for step in steps]
+    preflight = names.index("Preflight installers on local PostgreSQL")
+    assert names.index("Refresh and validate the catalogs and installers") < preflight
+    assert preflight < names.index("Publish the catalog branch")
+    step = steps[preflight]
+    assert "if" not in step and not step.get("continue-on-error")
+    run = step["run"]
+    assert "initdb" in run and "pg_ctl" in run
+    assert "listen_addresses=''" in run and "--auth-local=peer" in run
+    assert "secrets." not in str(step) and "github.token" not in str(step)
+    assert all(re.search(r"@[0-9a-f]{40}$", step["uses"]) for step in steps if "uses" in step)
+    for name in (
+        "testing/test_function_installation.py",
+        "testing/test_view_installation.py",
+        "testing/integration/tests/integration/test_backup_advisories.py",
+        "testing/integration/tests/integration/test_version_guidance.py",
+    ):
+        assert name in run
 
 
 def test_release_notes_scout_uses_pinned_uv():
