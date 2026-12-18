@@ -1,32 +1,19 @@
-# Neon Integration (PG15-PG18)
-#
-# PR-driven validation against long-lived Neon projects (one per PG major
-# version). Installs pg_stat_statements, then pgFirstAid.sql and
-# view_pgFirstAid_managed.sql, runs the integration + pgTAP suite, and
-# finishes with seed_and_validate.py --managed.
-#
-# Required secrets (one set per PG version):
-#   PG15_HOST, PG15_PORT, PG15_USER, PG15_PASSWORD, PG15_DATABASE
-#   PG16_HOST, PG16_PORT, PG16_USER, PG16_PASSWORD, PG16_DATABASE
-#   PG17_HOST, PG17_PORT, PG17_USER, PG17_PASSWORD, PG17_DATABASE
-#   PG18_HOST, PG18_PORT, PG18_USER, PG18_PASSWORD, PG18_DATABASE
-#
-# Note: fork pull requests skip the privileged job before runner assignment.
-# Maintainers can validate a fork PR by running workflow_dispatch manually,
-# or by pushing the change to a same-repo branch first.
-
-name: Neon Integration (PG15-PG18)
+name: Managed-Mode Integration (PG15-PG18)
 
 on:
   workflow_dispatch:
-  pull_request_target:
-    types: [opened, synchronize]
+  pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - pgFirstAid.sql
       - view_pgFirstAid.sql
       - view_pgFirstAid_managed.sql
       - testing/integration/**
       - testing/pgTAP/**
+      - testing/ci_install.py
+      - testing/seed_and_validate.py
+      - testing/healthcheck_seed/**
+      - data/postgres_versions.json
       - .github/workflows/neon-integration-pg-matrix.yml
 
 concurrency:
@@ -35,77 +22,48 @@ concurrency:
 
 jobs:
   integration:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, nix, nixos, x86_64-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
-      # here too. Without a matching leg, the job fails closed instead of
-      # silently defaulting to PG18.
       matrix:
-        include:
-          - postgres_version: "15"
-            pg_host_secret: PG15_HOST
-            pg_port_secret: PG15_PORT
-            pg_user_secret: PG15_USER
-            pg_password_secret: PG15_PASSWORD
-            pg_database_secret: PG15_DATABASE
-          - postgres_version: "16"
-            pg_host_secret: PG16_HOST
-            pg_port_secret: PG16_PORT
-            pg_user_secret: PG16_USER
-            pg_password_secret: PG16_PASSWORD
-            pg_database_secret: PG16_DATABASE
-          - postgres_version: "17"
-            pg_host_secret: PG17_HOST
-            pg_port_secret: PG17_PORT
-            pg_user_secret: PG17_USER
-            pg_password_secret: PG17_PASSWORD
-            pg_database_secret: PG17_DATABASE
-          - postgres_version: "18"
-            pg_host_secret: PG18_HOST
-            pg_port_secret: PG18_PORT
-            pg_user_secret: PG18_USER
-            pg_password_secret: PG18_PASSWORD
-            pg_database_secret: PG18_DATABASE
+        postgres_version: ["15", "16", "17", "18"]
 
-    name: PG${{ matrix.postgres_version }} (Neon)
-
+    name: PG${{ matrix.postgres_version }} (managed mode)
     defaults:
       run:
-        shell: bash -l {0}
+        shell: bash
         working-directory: testing/integration
 
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres_version }}-bookworm
+        env:
+          POSTGRES_USER: pgfirstaid
+          POSTGRES_PASSWORD: local-ci
+          POSTGRES_DB: pgfirstaid
+        ports:
+          - "127.0.0.1:55432:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U pgfirstaid -d pgfirstaid"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+
     env:
-      PGHOST: ${{ secrets[matrix.pg_host_secret] }}
-      PGPORT: ${{ secrets[matrix.pg_port_secret] }}
-      PGUSER: ${{ secrets[matrix.pg_user_secret] }}
-      PGPASSWORD: ${{ secrets[matrix.pg_password_secret] }}
-      PGDATABASE: ${{ secrets[matrix.pg_database_secret] }}
-      PGSSLMODE: require
+      PGHOST: 127.0.0.1
+      PGPORT: "55432"
+      PGUSER: pgfirstaid
+      PGPASSWORD: local-ci
+      PGDATABASE: pgfirstaid
+      PGSSLMODE: disable
       PGFA_TEST_VIEW_MODE: managed
-      PGFA_TEST_ALLOW_LEGACY_UPGRADE: "1"
       PGFA_TEST_ACTIVE_CONN_TARGET: "52"
       PGFA_TEST_ACTIVE_CONN_SLEEP_SECONDS: "20"
       PGFA_TEST_WAIT_TIMEOUT_SECONDS: "45"
-      # Keep libpq connections alive across Neon's idle timeouts so the
-      # pgTAP and seed-and-validate harnesses don't see 'connection to
-      # server was lost' mid-run.
-      PGKEEPALIVES: "1"
-      PGKEEPALIVES_IDLE: "30"
-      PGKEEPALIVES_INTERVAL: "10"
-      PGKEEPALIVES_COUNT: "5"
-      # Skip the session-based checks (long-running / idle-in-txn / blocked)
-      # under CI: they rely on background threads that race against the test
-      # DB on shared Neon projects and produce flaky failures.
       PGFA_TEST_SKIP_SESSION_CHECKS: "1"
-      # Skip the three PSS workload checks that depend on the seed
-      # workload producing enough rows to cross thresholds like
-      # `calls >= 20`. On shared Neon those thresholds vary and the
-      # checks are flaky.
       PGFA_TEST_SKIP_PSS_CHECKS: "1"
 
     steps:
@@ -114,57 +72,36 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.ref }}
 
-      - name: Add Nix profile paths
-        run: |
-          echo "/run/current-system/sw/bin" >> "$GITHUB_PATH"
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
-          echo "/etc/profiles/per-user/$USER/bin" >> "$GITHUB_PATH"
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.12.9"
+          checksum: "ec7a99cd05e0cd7f80243f135ce1361c76835cb0ee60055d14d20eba8eba1460"
+          enable-cache: false
 
-      - name: Validate required PG env vars
+      - name: Prepare disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          missing=0
-          for var in PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE; do
-            if [ -z "${!var}" ]; then
-              echo "::error::Missing required secret/env: ${var} for PG${{ matrix.postgres_version }}"
-              missing=1
+          docker exec "$POSTGRES_CONTAINER" apt-get update
+          docker exec "$POSTGRES_CONTAINER" apt-get install -y --no-install-recommends "postgresql-${{ matrix.postgres_version }}-pgtap"
+          docker exec "$POSTGRES_CONTAINER" psql -U "$PGUSER" -d "$PGDATABASE" \
+            -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements';" \
+            -c "ALTER SYSTEM SET logging_collector = on;"
+          docker restart "$POSTGRES_CONTAINER"
+          for attempt in {1..30}; do
+            if psql -XAtqc 'SHOW shared_preload_libraries' | grep -Fxq pg_stat_statements; then
+              exit 0
             fi
+            sleep 1
           done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-
-      - name: Verify PostgreSQL client is installed
-        run: |
-          if ! command -v psql >/dev/null 2>&1; then
-            echo "::error::psql not found on runner. Install postgresql-client on the self-hosted VM."
-            exit 1
-          fi
-          psql --version
-
-      - name: Verify uv is installed on runner
-        run: |
-          if ! command -v uv >/dev/null 2>&1; then
-            echo "::error::uv not found on runner. Install uv on the self-hosted NixOS runner."
-            exit 1
-          fi
-          uv --version
+          echo "::error::PostgreSQL did not start with pg_stat_statements preloaded."
+          exit 1
 
       - name: Sync dependencies
-        run: uv sync
-
-      - name: Terminate idle connections from previous runs
-        continue-on-error: true
-        run: |
-          psql -c "
-            SELECT pg_terminate_backend(pid)
-            FROM pg_stat_activity
-            WHERE pid <> pg_backend_pid()
-              AND usename = current_user
-              AND state IN ('idle', 'idle in transaction', 'idle in transaction (aborted)')
-          "
+        run: uv sync --frozen
 
       - name: Install pg_stat_statements
         run: |
@@ -172,7 +109,7 @@ jobs:
 
       - name: Install pgFirstAid function
         run: |
-          uv run python ../ci_install.py --allow-legacy-upgrade
+          uv run python ../ci_install.py
           # Smoke test: ensure the function is callable. A silent install
           # failure (wrong search_path, missing extension, etc.) used to
           # surface much later as an UndefinedFunction in the pgTAP suite.
@@ -188,4 +125,4 @@ jobs:
         run: uv run python -m pytest tests/integration -m integration
 
       - name: Run seed and validate harness
-        run: uv run python ../seed_and_validate.py --managed
+        run: uv run --frozen python ../seed_and_validate.py --managed --require-pss-seed

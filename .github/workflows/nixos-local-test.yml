@@ -1,22 +1,4 @@
-# NixOS Runner: Local Test Workflow
-#
-# Runs all four test suites (health checks, managed DB validation, migration
-# validation, PR audit) on the self-hosted NixOS runner against the PG
-# instances your secrets point at (Neon / DigitalOcean / etc.).
-#
-# Triggers:
-#   - pull_request_target [opened, synchronize]: full matrix on PG15-18.
-#     Fork PRs skip the privileged job before runner assignment.
-#   - workflow_dispatch: pick a PG version and cloud_provider label.
-#
-# The NixOS runner already has psql, uv, and network access to the test PG
-# instances. No Docker or local PG install needed.
-#
-# The cloud auth steps in managed-db-validate.yml (AWS/GCP/Azure CLI) are
-# NOT replicated here. They need real cloud credentials and live DBs, and
-# stay manual-dispatch only in CI.
-
-name: NixOS Local Test Workflow
+name: Local Workflow Tests (PG15-PG18)
 
 on:
   workflow_dispatch:
@@ -41,15 +23,14 @@ on:
           - gcp
           - azure
         default: 'direct'
-  pull_request_target:
-    types: [opened, synchronize]
+  pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - pgFirstAid.sql
       - view_pgFirstAid.sql
       - view_pgFirstAid_managed.sql
       - .github/workflows/**
       - testing/local-workflows/**
-      - .github/workflows/nixos-local-test.yml
 
 concurrency:
   group: nixos-local-test-${{ github.ref }}
@@ -57,13 +38,8 @@ concurrency:
 
 jobs:
   local-test:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, nix, nixos, x86_64-linux]
-    # Skip fork pull requests before assigning a persistent self-hosted
-    # runner. The PR validation pass runs the full matrix for trusted PRs;
-    # the workflow_dispatch path's per-version selection is handled below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     concurrency:
@@ -71,56 +47,35 @@ jobs:
       cancel-in-progress: true
     strategy:
       fail-fast: false
-      # here too. Without a matching leg, the job fails closed instead of
-      # silently defaulting to PG18.
       matrix:
-        include:
-          - postgres_version: "15"
-            pg_host_secret: PG15_HOST
-            pg_port_secret: PG15_PORT
-            pg_user_secret: PG15_USER
-            pg_password_secret: PG15_PASSWORD
-            pg_database_secret: PG15_DATABASE
-            pg_database_url_secret: PG15_DATABASE_URL
-          - postgres_version: "16"
-            pg_host_secret: PG16_HOST
-            pg_port_secret: PG16_PORT
-            pg_user_secret: PG16_USER
-            pg_password_secret: PG16_PASSWORD
-            pg_database_secret: PG16_DATABASE
-            pg_database_url_secret: PG16_DATABASE_URL
-          - postgres_version: "17"
-            pg_host_secret: PG17_HOST
-            pg_port_secret: PG17_PORT
-            pg_user_secret: PG17_USER
-            pg_password_secret: PG17_PASSWORD
-            pg_database_secret: PG17_DATABASE
-            pg_database_url_secret: PG17_DATABASE_URL
-          - postgres_version: "18"
-            pg_host_secret: PG18_HOST
-            pg_port_secret: PG18_PORT
-            pg_user_secret: PG18_USER
-            pg_password_secret: PG18_PASSWORD
-            pg_database_secret: PG18_DATABASE
-            pg_database_url_secret: PG18_DATABASE_URL
-    defaults:
-      run:
-        shell: bash -l {0}
+        postgres_version: ${{ fromJSON(inputs.postgres_version && format('["{0}"]', inputs.postgres_version) || '["15","16","17","18"]') }}
+
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres_version }}-bookworm
+        env:
+          POSTGRES_USER: pgfirstaid
+          POSTGRES_PASSWORD: local-ci
+          POSTGRES_DB: pgfirstaid
+        ports:
+          - "127.0.0.1:55432:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U pgfirstaid -d pgfirstaid"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
 
     env:
       PG_VERSION: ${{ matrix.postgres_version }}
-      PGHOST: ${{ secrets[matrix.pg_host_secret] }}
-      PGPORT: ${{ secrets[matrix.pg_port_secret] }}
-      PGUSER: ${{ secrets[matrix.pg_user_secret] }}
-      PGPASSWORD: ${{ secrets[matrix.pg_password_secret] }}
-      PGDATABASE: ${{ secrets[matrix.pg_database_secret] }}
-      PGSSLMODE: require
-      DATABASE_URL: ${{ secrets[matrix.pg_database_url_secret] }}
+      PGHOST: 127.0.0.1
+      PGPORT: "55432"
+      PGUSER: pgfirstaid
+      PGPASSWORD: local-ci
+      PGDATABASE: pgfirstaid
+      PGSSLMODE: disable
       # cloud_provider input is undefined on pull_request. Default to 'direct'.
       CLOUD_PROVIDER: ${{ inputs.cloud_provider || 'direct' }}
       PGFIRSTAID_FAIL_SEVERITY: HIGH
-      # These dedicated CI databases can contain the previous return shape.
-      PGFA_TEST_ALLOW_LEGACY_UPGRADE: "1"
 
     steps:
       - name: Checkout
@@ -128,33 +83,31 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.ref }}
 
-      - name: Add Nix profile paths
-        run: |
-          echo "/run/current-system/sw/bin" >> "$GITHUB_PATH"
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
-          echo "/etc/profiles/per-user/$USER/bin" >> "$GITHUB_PATH"
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+        with:
+          version: "0.12.9"
+          checksum: "ec7a99cd05e0cd7f80243f135ce1361c76835cb0ee60055d14d20eba8eba1460"
+          enable-cache: false
 
-      - name: Validate PG connection vars
+      - name: Prepare disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          missing=0
-          for var in PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE; do
-            if [ -z "${!var}" ]; then
-              echo "::error::Missing required secret/env: ${var} for PG${{ matrix.postgres_version }}"
-              missing=1
+          docker exec "$POSTGRES_CONTAINER" psql -U "$PGUSER" -d "$PGDATABASE" \
+            -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements';" \
+            -c "ALTER SYSTEM SET logging_collector = on;"
+          docker restart "$POSTGRES_CONTAINER"
+          for attempt in {1..30}; do
+            if psql -XAtqc 'SHOW shared_preload_libraries' | grep -Fxq pg_stat_statements; then
+              exit 0
             fi
+            sleep 1
           done
-          if [ "$missing" -ne 0 ]; then exit 1; fi
-          echo "Target: PG${{ matrix.postgres_version }} @ $PGHOST:$PGPORT"
-
-      - name: Verify psql + uv
-        run: |
-          command -v psql >/dev/null 2>&1 || { echo "::error::psql not found"; exit 1; }
-          psql --version
-          command -v uv >/dev/null 2>&1 || { echo "::error::uv not found"; exit 1; }
-          uv --version
+          echo "::error::PostgreSQL did not start with pg_stat_statements preloaded."
+          exit 1
 
       - name: "Test: Health Check Suite"
         working-directory: testing/local-workflows
@@ -176,7 +129,8 @@ jobs:
       - name: "Test: PR Audit Script"
         working-directory: testing/local-workflows
         run: |
-          uv pip install --quiet psycopg2-binary 2>/dev/null || uv pip install psycopg2-binary
+          uv sync --frozen
+          source ../../.venv/bin/activate
           ./test_pr_audit.sh
         continue-on-error: true
 
@@ -192,7 +146,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## NixOS Local Test Results: PG${{ matrix.postgres_version }}"
+            echo "## Local Workflow Test Results: PG${{ matrix.postgres_version }}"
             echo ""
             echo "| Suite | Status |"
             echo "|-------|--------|"

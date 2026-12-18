@@ -109,22 +109,15 @@ def test_report_client_pins_all_queries_to_one_transaction(
     assert result.stdout.splitlines() == [*expected, *arguments]
 
 
-def test_long_lived_database_jobs_explicitly_enable_ci_upgrades() -> None:
+def test_disposable_database_jobs_do_not_enable_legacy_upgrades() -> None:
     for name, job in [
         ("nixos-local-test.yml", "local-test"),
         ("neon-integration-pg-matrix.yml", "integration"),
     ]:
         definition = workflow(name)["jobs"][job]
-        assert definition["env"]["PGFA_TEST_ALLOW_LEGACY_UPGRADE"] == "1"
-        assert "head.repo.full_name == github.repository" in definition["if"]
-
-
-def test_neon_installer_passes_explicit_opt_in() -> None:
-    steps = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]["steps"]
-    install = next(
-        step for step in steps if step.get("name") == "Install pgFirstAid function"
-    )
-    assert "ci_install.py --allow-legacy-upgrade" in install["run"]
+        assert "PGFA_TEST_ALLOW_LEGACY_UPGRADE" not in definition["env"]
+        for step in definition["steps"]:
+            assert "--allow-legacy-upgrade" not in step.get("run", "")
 
 
 def test_cloned_branch_installer_upgrades_before_installing_views(

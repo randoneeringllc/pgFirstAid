@@ -16,21 +16,35 @@ The old `pgdg-cve-scraper.yml` remains as an unscheduled compatibility workflow 
 To stop publishing, disable the catalog maintenance workflow in GitHub Actions.
 Leave merged catalog updates in place unless review identifies a correction.
 
-## PR-driven: `neon-integration-pg-matrix.yml`
+## Pull request validation
 
-Runs the full pgFirstAid validation suite against long-lived Neon projects
-on every PR open and push. Matrix covers PG15-18 in parallel on the
-self-hosted NixOS runner. Installs `pg_stat_statements`, then
-`pgFirstAid.sql` + `view_pgFirstAid_managed.sql`, runs the pytest
-integration suite, and finishes with `seed_and_validate.py --managed`.
+- **Local Workflow Tests** (`nixos-local-test.yml`) runs the workflow harnesses for qualifying PRs across PostgreSQL 15 through 18.
+- **Managed-Mode Integration** (`neon-integration-pg-matrix.yml`) runs pytest, pgTAP, and `seed_and_validate.py --managed` for qualifying PRs across the same versions.
+  It tests the managed SQL path on local PostgreSQL, without connecting to Neon.
+- Both matrices run on GitHub-hosted Ubuntu with a disposable PostgreSQL service per job and no repository secrets.
+  Both support manual runs.
+- **Workflow Security Guard** uses `pull_request_target` for PRs targeting `main`.
+  It checks out the base commit and fetches only PR workflow YAML as data.
+  Keep CODEOWNERS review for workflow changes.
 
-Fork pull requests skip the privileged job before runner assignment
-because the job-level guard evaluates in the base workflow file; only
-same-repository pull requests and owner-triggered `workflow_dispatch`
-runs reach the self-hosted runner and the Neon secrets.
+## Workflow Guard cutover
 
-Required secrets (one set per PG version):
-`PG{15,16,17,18}_{HOST,PORT,USER,PASSWORD,DATABASE}`.
+1. Land the guard bootstrap so the base verifier accepts either complete set of DB workflows.
+2. Configure an Actions policy exception scoped to `.github/workflows/pr-workflow-guard.yml` only.
+   Keep `pull_request_target` blocked for the database workflows.
+3. Rebase the DB workflow migration on the bootstrap and run a test PR.
+   Confirm the base-controlled guard and both PostgreSQL matrices pass before making **Workflow Security Guard** required again.
+   Keep path-filtered matrix jobs out of globally required checks.
+4. Remove transitional verifier support once the new DB workflows are on `main`.
+
+Require approval for all external contributors while this public repo has a persistent self-hosted runner.
+
+## Manual: `neon-before-after-validate.yml`
+
+Run **Neon Before/After Validation** from a reviewed ref in Actions.
+It uses the self-hosted NixOS runner, the `NEON_API_KEY` secret, and the `NEON_PROJECT_ID` variable.
+Pass `change_files` to choose SQL files, or leave it blank to discover SQL files under `migrations/`.
+The workflow reports results in the run log and attempts to delete the temporary Neon branch after validation.
 
 ## Reusable: `managed-db-validate.yml`
 
