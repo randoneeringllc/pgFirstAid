@@ -252,6 +252,17 @@ def test_pr_workflow_guard_overlay_replaces_yaml_only():
     )
 
 
+def test_pr_safe_checks_exercise_query_workload_stats():
+    document = yaml.safe_load((WORKFLOW_DIR / "pr-safe-checks.yml").read_text())
+    steps = document["jobs"]["safe-checks"]["steps"]
+    step = next(step for step in steps if step.get("name") == "Run query workload tests on local PostgreSQL")
+    assert "if" not in step and "continue-on-error" not in step
+    assert "shared_preload_libraries=pg_stat_statements" in step["run"]
+    assert "listen_addresses=''" in step["run"]
+    assert "testing/test_query_context.py" in step["run"]
+    assert "installed_statement_stats_work_without_preload" in step["run"]
+
+
 def test_pr_safe_checks_no_longer_pipes_curl_to_sh():
     workflow = (WORKFLOW_DIR / "pr-safe-checks.yml").read_text()
     assert "curl -LsSf https://astral.sh/uv/install.sh | sh" not in workflow

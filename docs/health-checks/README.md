@@ -2,7 +2,7 @@
 
 The full list of checks pgFirstAid runs, grouped by severity.
 
-A check only fires when its conditions are met, so an empty result for any check is a pass. Checks tagged *(pg_stat_statements)* require that extension to be installed.
+A finding appears only when its conditions are met. An empty result can also mean optional statistics were unavailable. Checks tagged *(pg_stat_statements)* require a usable installation of that extension.
 
 Every CRITICAL, HIGH, MEDIUM, and LOW finding includes a copyable `agent_prompt` with its actual targets, observed values, and check-specific guidance.
 INFO rows return `NULL` for this column.
@@ -39,11 +39,11 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Lock-Wait-Heavy Active Queries** - Active queries waiting on locks for more than 30 seconds
 - **Idle In Transaction Over 5 Minutes** - Sessions left idle in transaction for over 5 minutes
 - **pg_stat_statements Extension Missing** - Reports when extension-based workload checks are unavailable and points to setup steps
-- **Top 10 Queries by Total Execution Time** *(pg_stat_statements)*
+- **Top 10 Queries by Total Execution Time** *(pg_stat_statements)* - Ranks visible top-level statements when the installed view identifies them. Cumulative execution share uses all tracked top-level work in this database, including numeric work for hidden query IDs. Older view shapes keep a ranking of visible statements without a share.
 - **High Mean Execution Time Queries** *(pg_stat_statements)*
 - **Top 10 Queries by Temp Block Spills** *(pg_stat_statements)*
 - **Low Cache Hit Ratio Queries** *(pg_stat_statements)*
-- **High Runtime Variance Queries** *(pg_stat_statements)*
+- **High Runtime Variance Queries** *(pg_stat_statements)* - Includes observed min/max when available. These values are extrema, not percentiles.
 - **High Calls Low Value Queries** *(pg_stat_statements)*
 - **High Rows Per Call Queries** *(pg_stat_statements)*
 - **High Shared Block Reads Per Call Queries** *(pg_stat_statements)*
@@ -55,6 +55,9 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Unread Large Constraint-Backing Index** - Large unique or exclusion indexes (>100MB, 0 scans) that are still enforced on every write but never used for reads. The check fires on any `indisunique` or `indisexclusion` index, regardless of whether it backs a constraint. To clear the row: drop the index directly if it is standalone, or drop the underlying unique, primary-key, or exclusion constraint (PostgreSQL does not allow `DROP INDEX` on a constraint-backed index).
 
 ## LOW Priority Issues
+
+- **High Recorded Planning Cost** *(pg_stat_statements)* - At least 20 plans and 20 calls, one second of recorded planning time, and planning accounts for at least half of recorded planning plus execution time. pgFirstAid uses planning data only if already recorded.
+- **High Total WAL Contribution** *(pg_stat_statements)* - At least 64 MiB and 20% of tracked top-level WAL in this database. This adds cumulative contribution, independent of WAL per call. It does not diagnose wasted WAL or replica lag.
 
 - **Missing Foreign Key Indexes** - Foreign key constraints without supporting indexes for efficient joins
 - **Idle Connections For More Than 1 Hour** - Grabs connections that have been open and idle for more than 1 hour
@@ -69,6 +72,8 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Not In With Subquery** *(pg_stat_statements)* - Queries using `NOT IN (SELECT ...)`. SQL NULL semantics trap returns zero rows if the subquery contains any NULL
 
 ## INFORMATIONAL
+
+- **Query Statistics Coverage** *(pg_stat_statements)* - Reports current-database top-level call count and hidden query IDs, with server-wide reset and deallocation context when available. New planning and WAL findings require at least 20 usable calls and a global reset at least five minutes old. Entries known to be younger than five minutes don't count toward usable calls. A reset during collection or an unavailable reset recheck suppresses cost findings. The row also says when the reporting role cannot read the query or user ID needed for attribution. These cumulative counters do not measure a current rate or establish workload health.
 
 - **Database Size** - Current database size and growth monitoring
 - **PostgreSQL Version** - Version information and configuration details

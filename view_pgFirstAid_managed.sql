@@ -14,37 +14,207 @@ returns table (
  documentation_link TEXT,
  severity_order INTEGER
 ) as $$
+declare
+ stats_schema text;
+ stats_namespace oid;
+ stats_oid oid;
+ info_oid oid;
+ stats_view text;
+ stats_columns text[];
+ info_columns text[];
+ info_sql text;
+ global_reset timestamptz;
+ reset_after timestamptz;
+ reset_issue text;
+ deallocation_events bigint;
+ scoped_columns text;
+ workload_rows jsonb;
 begin
- if not exists (
- select
- 1
- from
- pg_extension
- where
- extname = 'pg_stat_statements') then
- return;
+ select n.nspname, n.oid, s.oid, i.oid
+ into stats_schema, stats_namespace, stats_oid, info_oid
+ from pg_catalog.pg_extension e
+ join pg_catalog.pg_namespace n on n.oid = e.extnamespace
+ left join pg_catalog.pg_class s on s.relnamespace = n.oid and s.relname = 'pg_stat_statements'
+ left join pg_catalog.pg_class i on i.relnamespace = n.oid and i.relname = 'pg_stat_statements_info'
+ where e.extname = 'pg_stat_statements';
+ if stats_oid is null or not pg_catalog.has_schema_privilege(stats_namespace, 'USAGE') then
+    return;
+ end if;
+ stats_view := pg_catalog.format('%I.pg_stat_statements', stats_schema);
+
+ select coalesce(array_agg(a.attname::text), array[]::text[]) into stats_columns
+ from pg_catalog.pg_attribute a
+ where a.attrelid = stats_oid and a.attnum > 0 and not a.attisdropped
+   and pg_catalog.has_column_privilege(stats_oid, a.attnum, 'SELECT');
+
+ select coalesce(array_agg(a.attname::text), array[]::text[]) into info_columns
+ from pg_catalog.pg_attribute a
+ where a.attrelid = info_oid and a.attnum > 0 and not a.attisdropped
+   and pg_catalog.has_column_privilege(info_oid, a.attnum, 'SELECT');
+
+ if info_columns && array['stats_reset', 'dealloc'] then
+    info_sql := pg_catalog.format(
+        'select %s, %s from %I.pg_stat_statements_info',
+        case when 'stats_reset' = any(info_columns) then 'stats_reset' else 'NULL::timestamptz' end,
+        case when 'dealloc' = any(info_columns) then 'dealloc' else 'NULL::bigint' end,
+        stats_schema
+    );
+    begin
+        execute info_sql into global_reset, deallocation_events;
+    exception when undefined_table or undefined_column or insufficient_privilege or object_not_in_prerequisite_state then
+        info_sql := null;
+    end;
+ end if;
+
+ if stats_columns @> array['dbid', 'calls', 'toplevel'] then
+    select string_agg(
+        case when v.name = any(stats_columns) then pg_catalog.format('p.%I::%s', v.name, v.typ)
+             else 'NULL::' || v.typ end || pg_catalog.format(' as %I', v.name),
+        ', ' order by v.name
+    ) into scoped_columns
+    from (values ('dbid', 'oid'), ('calls', 'bigint'), ('userid', 'oid'), ('queryid', 'bigint'),
+                 ('stats_since', 'timestamptz'), ('plans', 'bigint'), ('total_plan_time', 'numeric'),
+                 ('total_exec_time', 'numeric'), ('wal_bytes', 'numeric')) as v(name, typ);
+
+    begin
+        execute pg_catalog.replace(pg_catalog.replace($statement$
+    with scoped as materialized (
+        select @scoped_columns@
+        from @statement_stats@ p
+        where p.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+          and p.toplevel
+    ), totals as (
+        select coalesce(sum(calls), 0) as observed_calls,
+               count(*) filter (where queryid is null) as hidden_query_ids,
+               count(*) filter (where stats_since > statement_timestamp() - interval '5 minutes') as young_entries,
+               coalesce(sum(calls) filter (where stats_since is null
+                        or stats_since <= statement_timestamp() - interval '5 minutes'), 0) as usable_calls,
+               sum(wal_bytes) as tracked_wal_bytes
+        from scoped
+    ), visible as (
+        select m.*, pg_catalog.format(
+            'queryid: %s, dbid: %s, database: %s, userid: %s, role: %s',
+            m.queryid, m.dbid, quote_ident(current_database()), m.userid,
+            coalesce((select quote_ident(rolname) from pg_catalog.pg_roles where oid = m.userid), '<unknown>')
+        ) as identity
+        from scoped m cross join totals t
+        where t.usable_calls >= 20 and $1 <= statement_timestamp() - interval '5 minutes'
+          and m.queryid is not null and m.userid is not null
+          and (m.stats_since is null or m.stats_since <= statement_timestamp() - interval '5 minutes')
+    ), planning as (
+        select v.*, v.total_plan_time / nullif(v.total_plan_time + v.total_exec_time, 0) as planning_share
+        from visible v
+        where v.calls >= 20 and v.plans >= 20 and v.total_plan_time >= 1000
+          and v.total_exec_time > 0 and v.total_plan_time >= v.total_exec_time
+        order by v.total_plan_time desc, v.queryid, v.userid
+        limit 10
+    ), wal as (
+        select v.*, v.wal_bytes / nullif(t.tracked_wal_bytes, 0) as wal_share
+        from visible v cross join totals t
+        where v.wal_bytes >= 67108864 and v.wal_bytes >= 0.2 * t.tracked_wal_bytes
+        order by v.wal_bytes desc, v.queryid, v.userid
+        limit 10
+    ), findings as (
+        select 'INFO' as severity, 'Query Health' as category, 'Query Statistics Coverage' as check_name,
+               current_database()::text as object_name,
+               case when t.usable_calls < 20 or $1 is null or $1 > statement_timestamp() - interval '5 minutes'
+                    then 'Insufficient data for new statement workload findings'
+                    when not $3 or not $5 then 'Statement attribution unavailable: reporting role cannot read queryid or userid'
+                    when t.hidden_query_ids > 0 then 'Query identities are only partially visible'
+                    else 'Coverage describes tracked top-level statements; it does not establish workload health' end as issue_description,
+               pg_catalog.format('scope: current database, top-level only, observed_calls: %s, hidden_query_ids: %s, known_young_entries: %s, global_stats_reset: %s, global_deallocation_events: %s, statement_attribution: %s',
+                   t.observed_calls, case when $3 then t.hidden_query_ids::text else 'unknown' end,
+                   case when $4 then t.young_entries::text else 'unknown' end,
+                   coalesce($1::text, 'unknown'), coalesce($2::text, 'unknown'),
+                   case when not $3 or not $5 then 'unavailable' when t.hidden_query_ids > 0 then 'partial' else 'visible' end) as current_value,
+               'Check observation age and query identity visibility before interpreting cumulative findings' as recommended_action,
+               'https://www.postgresql.org/docs/current/pgstatstatements.html' as documentation_link, 5 as severity_order
+        from totals t
+        union all
+        select 'LOW' as severity, 'Query Health' as category, 'High Recorded Planning Cost' as check_name, p.identity,
+               'This statement contributes substantial recorded planning time',
+               pg_catalog.format('scope: current database, top-level only, calls: %s, plans: %s, total_plan_time_ms: %s, mean_plan_time_ms: %s, planning_share_pct: %s, plans_per_recorded_call: %s',
+                      p.calls, p.plans, round(p.total_plan_time, 2), round(p.total_plan_time / p.plans, 2),
+                      round(100 * p.planning_share, 2), round(p.plans::numeric / p.calls, 2)),
+               'Confirm the observation window and inspect plain EXPLAIN with representative inputs; this is not proof of poor plan reuse',
+               'https://www.postgresql.org/docs/current/pgstatstatements.html', 4
+        from planning p
+        union all
+        select 'LOW' as severity, 'Query Health' as category, 'High Total WAL Contribution' as check_name, w.identity,
+               'This statement accounts for a material share of cumulative tracked WAL',
+               pg_catalog.format('scope: current database, top-level only, calls: %s, wal_bytes_total: %s, wal_share_pct: %s',
+                      w.calls, w.wal_bytes, round(100 * w.wal_share, 2)),
+               'Review write frequency and volume over a representative interval; this does not establish replica lag or wasted WAL',
+               'https://www.postgresql.org/docs/current/pgstatstatements.html', 4
+        from wal w
+    )
+    select jsonb_agg(to_jsonb(f)) from findings f
+$statement$, '@scoped_columns@', scoped_columns), '@statement_stats@', stats_view)
+        into workload_rows
+        using global_reset, deallocation_events, 'queryid' = any(stats_columns),
+              'stats_since' = any(stats_columns), 'userid' = any(stats_columns);
+    exception when undefined_table or undefined_column or insufficient_privilege or object_not_in_prerequisite_state then
+        workload_rows := null;
+    end;
+ end if;
+
+ if workload_rows is null then
+    return query
+    select 'INFO'::text as severity, 'Query Health'::text as category, 'Query Statistics Coverage'::text as check_name,
+           current_database()::text,
+           'Insufficient data: top-level scope unavailable'::text,
+           pg_catalog.format('scope: unavailable, observed_calls: unknown, hidden_query_ids: unknown, known_young_entries: unknown, global_stats_reset: %s, global_deallocation_events: %s',
+               coalesce(global_reset::text, 'unknown'), coalesce(deallocation_events::text, 'unknown')),
+           'Check the installed extension shape, preload, and reporting-role access'::text,
+           'https://www.postgresql.org/docs/current/pgstatstatements.html'::text, 5;
+ else
+    if global_reset is not null then
+        begin
+            execute pg_catalog.format('select stats_reset from %I.pg_stat_statements_info', stats_schema)
+                into reset_after;
+        exception when undefined_table or undefined_column or insufficient_privilege or object_not_in_prerequisite_state then
+            reset_after := null;
+        end;
+        if reset_after is null then
+            reset_issue := 'Insufficient data: global reset continuity unavailable after collection';
+        elsif global_reset <> reset_after then
+            reset_issue := 'Insufficient data: global statistics reset changed during collection';
+        end if;
+    end if;
+    return query
+    select f.severity, f.category, f.check_name, f.object_name, coalesce(reset_issue, f.issue_description),
+           case when reset_issue is null then f.current_value
+                else pg_catalog.replace(f.current_value, 'global_stats_reset:', 'global_stats_reset_before:') ||
+                     ', global_stats_reset_after: ' || coalesce(reset_after::text, 'unknown') end,
+           f.recommended_action, f.documentation_link, f.severity_order
+    from pg_catalog.jsonb_to_recordset(workload_rows) as f(
+        severity text, category text, check_name text, object_name text, issue_description text,
+        current_value text, recommended_action text, documentation_link text, severity_order int
+    )
+    where reset_issue is null or f.check_name = 'Query Statistics Coverage';
  end if;
 
  begin
- return query
-with pss as (
- select
- queryid,
- dbid,
- userid,
- query,
- calls,
- total_exec_time,
- mean_exec_time,
- rows
- from
- pg_stat_statements
- where
- dbid = (select oid from pg_database where datname = current_database())
- and calls > 0
- order by
- total_exec_time desc
- limit 10)
+ begin
+ return query execute pg_catalog.replace(pg_catalog.replace($statement$
+with totals as (
+ select sum(p.total_exec_time::numeric) as tracked_exec_ms
+ from @statement_stats@ p
+ where p.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+   and @optional_toplevel@
+), top_entries as (
+ select p.queryid, p.dbid, p.userid, p.query, p.calls, p.total_exec_time, p.mean_exec_time, p.rows,
+        @optional_toplevel@ as toplevel
+ from @statement_stats@ p
+ where p.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+   and p.calls > 0 and p.queryid is not null and (@optional_toplevel@) is distinct from false
+ order by p.total_exec_time desc, p.queryid, p.userid
+ limit 10
+), pss as (
+ select p.*, t.tracked_exec_ms,
+        left(regexp_replace(p.query, E'[\n\r\t]+', ' ', 'g'), 350) as query_preview
+ from top_entries p cross join totals t
+)
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -56,16 +226,25 @@ with pss as (
  'Queries with the highest total execution time are usually the best optimization targets for overall workload improvement' as issue_description,
  'calls: ' || pss.calls || ', total_exec_time_ms: ' || round(pss.total_exec_time::numeric, 2) ||
  ', mean_exec_time_ms: ' || round(pss.mean_exec_time::numeric, 2) || ', rows: ' || pss.rows ||
- ', query: ' || left(regexp_replace(pss.query, E'[\n\r\t]+', ' ', 'g'), 350) as current_value,
+ case when pss.toplevel and pss.tracked_exec_ms > 0 and pss.total_exec_time <= pss.tracked_exec_ms
+      then ', tracked_exec_time_share_pct: ' || round(100 * pss.total_exec_time::numeric / pss.tracked_exec_ms, 2) || ' (current database, top-level only)'
+      else '' end ||
+ ', query: ' || pss.query_preview as current_value,
  'Run EXPLAIN (ANALYZE, BUFFERS) and focus on reducing total runtime for these fingerprints first' as recommended_action,
  'https://www.postgresql.org/docs/current/pgstatstatements.html \
  https://www.postgresql.org/docs/current/using-explain.html \
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pss;
+ pss
+$statement$, '@optional_toplevel@',
+ case when 'toplevel' = any(stats_columns) then 'p.toplevel' else 'NULL::boolean' end), '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -84,16 +263,22 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
  and pss.mean_exec_time > 100
  order by
  pss.mean_exec_time desc
- limit 10;
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
 with pss as (
  select
  queryid,
@@ -105,9 +290,10 @@ with pss as (
  temp_blks_written,
  total_exec_time
  from
- pg_stat_statements
+ @statement_stats@
  where
  dbid = (select oid from pg_database where datname = current_database())
+ and queryid is not null
  and (temp_blks_read + temp_blks_written) > 0
  order by
  (temp_blks_read + temp_blks_written) desc
@@ -130,9 +316,14 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pss;
+ pss
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -153,17 +344,23 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
  and (pss.shared_blks_hit + pss.shared_blks_read) > 0
  and (100.0 * pss.shared_blks_hit / NULLIF(pss.shared_blks_hit + pss.shared_blks_read, 0)) < 90
  order by
  (100.0 * pss.shared_blks_hit / NULLIF(pss.shared_blks_hit + pss.shared_blks_read, 0)) asc
- limit 10;
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -175,6 +372,12 @@ with pss as (
  'High runtime variance can indicate plan instability, skewed data distribution, or parameter sensitivity' as issue_description,
  'calls: ' || pss.calls || ', mean_exec_time_ms: ' || round(pss.mean_exec_time::numeric, 2) ||
  ', stddev_exec_time_ms: ' || round(pss.stddev_exec_time::numeric, 2) ||
+ coalesce(case when (@optional_max_exec_time@) > 0
+                and (@optional_min_exec_time@) between 0 and (@optional_max_exec_time@)
+           then ', observed_min_exec_time_ms: ' || round((@optional_min_exec_time@), 2) ||
+                ', observed_max_exec_time_ms: ' || round((@optional_max_exec_time@), 2) ||
+                coalesce(', minmax_stats_since: ' || (@optional_minmax_stats_since@), '')
+           end, '') ||
  ', total_exec_time_ms: ' || round(pss.total_exec_time::numeric, 2) || ', query: ' ||
  left(regexp_replace(pss.query, E'[\n\r\t]+', ' ', 'g'), 350) as current_value,
  'Check plan stability with EXPLAIN (ANALYZE, BUFFERS), update statistics, and review parameterized execution paths' as recommended_action,
@@ -183,16 +386,25 @@ with pss as (
  https://www.postgresql.org/docs/current/using-explain.html' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
  and pss.stddev_exec_time > pss.mean_exec_time
  order by
  pss.stddev_exec_time desc
- limit 10;
+ limit 10
+$statement$, '@optional_min_exec_time@',
+ case when 'min_exec_time' = any(stats_columns) then 'pss.min_exec_time::numeric' else 'NULL::numeric' end), '@optional_max_exec_time@',
+ case when 'max_exec_time' = any(stats_columns) then 'pss.max_exec_time::numeric' else 'NULL::numeric' end), '@optional_minmax_stats_since@',
+ case when 'minmax_stats_since' = any(stats_columns) then 'pss.minmax_stats_since::text' else 'NULL::text' end), '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -211,17 +423,23 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 5000
  and pss.mean_exec_time <= 2
  and (pss.rows::numeric / NULLIF(pss.calls, 0)) <= 2
  order by
  pss.calls desc
- limit 10;
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -240,16 +458,22 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
  and (pss.rows::numeric / NULLIF(pss.calls, 0)) > 10000
  order by
  (pss.rows::numeric / NULLIF(pss.calls, 0)) desc
- limit 10;
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -268,16 +492,22 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
  and (pss.shared_blks_read::numeric / NULLIF(pss.calls, 0)) > 1000
  order by
  (pss.shared_blks_read::numeric / NULLIF(pss.calls, 0)) desc
- limit 10;
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace(pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -288,9 +518,9 @@ with pss as (
  pss.userid, coalesce((select quote_ident(rolname) from pg_roles where oid = pss.userid), '<unknown>')) as object_name,
  'High WAL generation per execution can indicate heavy write amplification and expensive update patterns' as issue_description,
  'calls: ' || pss.calls || ', wal_bytes_per_call: ' || round(
- ((to_jsonb(pss)->>'wal_bytes')::numeric / NULLIF(pss.calls, 0)),
+ ((@optional_wal_bytes@) / NULLIF(pss.calls, 0)),
  2
- ) || ', wal_bytes_total: ' || round((to_jsonb(pss)->>'wal_bytes')::numeric, 2) ||
+ ) || ', wal_bytes_total: ' || round((@optional_wal_bytes@), 2) ||
  ', mean_exec_time_ms: ' || round(pss.mean_exec_time::numeric, 2) ||
  ', query: ' || left(regexp_replace(pss.query, E'[\n\r\t]+', ' ', 'g'), 350) as current_value,
  'Reduce row churn, batch writes where possible, and review index maintenance cost for heavy write queries' as recommended_action,
@@ -299,17 +529,24 @@ with pss as (
  https://www.tigerdata.com/blog/using-pg-stat-statements-to-optimize-queries' as documentation_link,
  3 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 20
- and coalesce((to_jsonb(pss)->>'wal_bytes')::numeric, 0) > 0
- and ((to_jsonb(pss)->>'wal_bytes')::numeric / NULLIF(pss.calls, 0)) > 1048576
+ and coalesce((@optional_wal_bytes@), 0) > 0
+ and ((@optional_wal_bytes@) / NULLIF(pss.calls, 0)) > 1048576
  order by
- ((to_jsonb(pss)->>'wal_bytes')::numeric / NULLIF(pss.calls, 0)) desc
- limit 10;
+ ((@optional_wal_bytes@) / NULLIF(pss.calls, 0)) desc
+ limit 10
+$statement$, '@optional_wal_bytes@',
+ case when 'wal_bytes' = any(stats_columns) then 'pss.wal_bytes::numeric' else 'NULL::numeric' end), '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
 
- return query
+ begin
+ return query execute pg_catalog.replace($statement$
  select
  'LOW' as severity,
  'Query Health' as category,
@@ -326,16 +563,21 @@ with pss as (
  https://www.postgresql.org/docs/current/sql-expressions.html#SYNTAX-EXPRESSIONS' as documentation_link,
  4 as severity_order
  from
- pg_stat_statements pss
+ @statement_stats@ pss
  where
  pss.dbid = (select oid from pg_database where datname = current_database())
+ and pss.queryid is not null
  and pss.calls >= 1
  and pss.query ~* '^\s*(select|insert|update|delete|with|merge)'
  and pss.query ~* '\mNOT\s+IN\s*\(\s*(WITH|SELECT)'
  order by
  pss.total_exec_time desc
- limit 10;
- exception when object_not_in_prerequisite_state then
+ limit 10
+$statement$, '@statement_stats@', stats_view);
+ exception when undefined_column or insufficient_privilege then
+    null;
+ end;
+ exception when object_not_in_prerequisite_state or insufficient_privilege or undefined_table then
  return;
  end;
 end;
@@ -434,7 +676,7 @@ BEGIN
         WHEN 'Low Cache Hit Ratio Queries' THEN
             $guide$Verify queryid, sample interval, calls, shared hits and reads, table sizes, and available I/O timing. A shared block read can come from the OS cache, and a low ratio can be normal for large scans or a cold cache. Inspect plain EXPLAIN estimates and workload selectivity before proposing indexes or memory changes. Discover provider limits before discussing configuration.$guide$
         WHEN 'High Runtime Variance Queries' THEN
-            $guide$Verify queryid, database and user context, reset interval, calls, mean, and standard deviation. Investigate parameter skew, generic versus custom plans, stale estimates, lock waits, and cache state. Use owner-supplied complete statements and representative parameters for plain EXPLAIN comparisons. Require an explicitly approved staging experiment before executing statements to compare actual runtimes.$guide$
+            $guide$Verify queryid, database and user context, reset interval, calls, mean, standard deviation, and observed extrema. The extrema are not percentiles and can cover a shorter window than cumulative execution time. Investigate parameter skew, generic versus custom plans, stale estimates, lock waits, and cache state. Use complete owner-supplied SQL and representative parameters for plain EXPLAIN and require explicit approval before any execution in staging.$guide$
         WHEN 'High Calls Low Value Queries' THEN
             $guide$Verify queryid, calls, interval, rows per call, total cost, and application traces. Look for N+1 requests, repeated lookups, polling, and unnecessary round trips. Propose batching or caching only after checking transaction semantics, freshness needs, authorization boundaries, and failure handling. Low rows per call may be correct and does not establish low business value.$guide$
         WHEN 'High Rows Per Call Queries' THEN
@@ -478,6 +720,10 @@ BEGIN
         WHEN 'Known Bug Affecting Your Version' THEN
             $guide$Verify the precise server build, vendor backports, affected version range, triggering conditions, and trusted release notes for the reported bug. A version match alone does not prove the workload is affected. Discover managed provider upgrade restrictions and patch policy. Propose tested mitigation or upgrade steps with extension checks, backups, restore rehearsal, replica coordination, restart or failover impact, and a supported recovery plan.$guide$
 
+        WHEN 'High Recorded Planning Cost' THEN
+            $guide$Verify the query identity, recorded plans and calls, observation age, mean planning time, and planning share. Distinguish expensive planning events from frequent planning. Plans per call do not measure plan-cache misses. Use owner-supplied SQL and representative inputs with plain EXPLAIN; do not enable planning tracking or change plan-cache settings based on this finding alone.$guide$
+        WHEN 'High Total WAL Contribution' THEN
+            $guide$Verify the query identity, call frequency, observed interval, and share of tracked top-level WAL in this database. Compare cumulative volume with a representative workload interval and separately check replication or archive metrics. A large share alone does not show waste or lag. Preserve durability and validate any write-path changes in staging.$guide$
         WHEN 'Not In With Subquery' THEN
             $guide$Verify queryid and obtain the complete statement from its owner; a text-pattern match can be a false positive or truncated. Inspect inner and outer nullability and the intended three-valued logic. Compare NOT IN with a correctly correlated NOT EXISTS or explicit NULL handling only when result semantics match, including NULL outer values. Validate examples in staging and compare plain EXPLAIN before seeking approval for any execution or application change.$guide$
         WHEN 'Missing FK Index' THEN

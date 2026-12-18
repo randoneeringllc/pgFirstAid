@@ -2,7 +2,7 @@ BEGIN;
 -- Cache results once; querying inline per-assertion multiplies execution cost by N.
 CREATE TEMP TABLE _pgfa_func_results AS SELECT * FROM pg_firstAid();
 CREATE TEMP TABLE _pgfa_view_results AS SELECT * FROM v_pgfirstaid;
-SELECT plan(20);
+SELECT plan(26);
 
 SELECT ok(
     (SELECT count(*) >= 0 FROM _pgfa_func_results WHERE check_name = 'Database Size'),
@@ -92,6 +92,31 @@ SELECT ok(
 SELECT ok(
     (SELECT count(*) >= 0 FROM _pgfa_view_results WHERE check_name = 'Not In With Subquery'),
     'View executes Not In With Subquery check when pg_stat_statements is installed'
+);
+
+SELECT ok(
+    NOT EXISTS (SELECT 1 FROM _pgfa_func_results WHERE check_name = 'High Recorded Planning Cost' AND severity <> 'LOW'),
+    'Function reports observed planning cost at LOW severity'
+);
+SELECT ok(
+    NOT EXISTS (SELECT 1 FROM _pgfa_view_results WHERE check_name = 'High Recorded Planning Cost' AND severity <> 'LOW'),
+    'View reports observed planning cost at LOW severity'
+);
+SELECT ok(
+    NOT EXISTS (SELECT 1 FROM _pgfa_func_results WHERE check_name = 'High Total WAL Contribution' AND severity <> 'LOW'),
+    'Function reports total tracked WAL at LOW severity'
+);
+SELECT ok(
+    NOT EXISTS (SELECT 1 FROM _pgfa_view_results WHERE check_name = 'High Total WAL Contribution' AND severity <> 'LOW'),
+    'View reports total tracked WAL at LOW severity'
+);
+SELECT ok(
+    (SELECT count(*) <= 1 FROM _pgfa_func_results WHERE check_name = 'Query Statistics Coverage'),
+    'Function reports at most one statement statistics coverage row'
+);
+SELECT ok(
+    (SELECT count(*) <= 1 FROM _pgfa_view_results WHERE check_name = 'Query Statistics Coverage'),
+    'View reports at most one statement statistics coverage row'
 );
 
 SELECT * FROM finish();

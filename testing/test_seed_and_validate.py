@@ -231,12 +231,14 @@ def test_expected_check_groups_cover_all_defined_checks():
     )
 
     def extract_checks(path: Path) -> set[str]:
-        sql = path.read_text()
-        literals = set(re.findall(r"'([^']+)'\s+as check_name", sql))
+        text = path.read_text()
+        names = set(re.findall(r"'([^']+)'\s+as check_name", text, flags=re.IGNORECASE))
         branches = re.findall(
-            r"then '([^']+)'\s+else '([^']+)'\s+end\s+as check_name", sql
+            r"\bthen\s+'([^']+)'\s+else\s+'([^']+)'\s+end\s+as check_name",
+            text,
+            flags=re.IGNORECASE,
         )
-        return literals | {label for branch in branches for label in branch}
+        return names | {name for pair in branches for name in pair}
 
     standard_checks = extract_checks(PG_FIRSTAID_SQL)
     managed_checks = extract_checks(PG_FIRSTAID_MANAGED_SQL)
@@ -245,7 +247,8 @@ def test_expected_check_groups_cover_all_defined_checks():
     )
 
     assert standard_configured_checks == standard_checks
-    assert managed_configured_checks == managed_checks
+    assert managed_configured_checks == managed_checks - set(_MANAGED_UNSUPPORTED_CHECKS)
+    assert managed_checks <= standard_configured_checks
 
 
 def test_classify_default_setting_checks_marks_only_matching_defaults_expected():
@@ -307,7 +310,7 @@ def test_required_pss_seed_rejects_workload_sql_failure() -> None:
 def test_managed_sql_guards_pg_stat_statements_prerequisite_errors():
     managed_sql = PG_FIRSTAID_MANAGED_SQL.read_text()
 
-    assert "exception when object_not_in_prerequisite_state then" in managed_sql
+    assert re.search(r"\bexception\s+when\s+[^;]*\bobject_not_in_prerequisite_state\b[^;]*\bthen\b", managed_sql)
 
 
 def test_wait_for_index_scan_count_polls_until_scans_visible(monkeypatch):
