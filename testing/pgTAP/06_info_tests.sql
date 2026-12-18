@@ -109,7 +109,7 @@ SELECT ok(
     'Function pg_firstAid() defines Known CVE check (check_name = ''Known CVE Affecting Your Version'')'
 );
 SELECT ok(
-    (SELECT pg_get_functiondef('pg_firstAid()'::regprocedure) LIKE '%''Known Bug Affecting Your Version'' as check_name%'),
+    (SELECT pg_get_functiondef('pg_firstAid()'::regprocedure) ~* $$'Known Bug Affecting Your Version'[[:space:]]+else[[:space:]]+'[^']+'[[:space:]]+end[[:space:]]+as[[:space:]]+check_name$$),
     'Function pg_firstAid() defines Known Bug check (check_name = ''Known Bug Affecting Your Version'')'
 );
 SELECT ok(

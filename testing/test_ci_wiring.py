@@ -109,22 +109,29 @@ def test_report_client_pins_all_queries_to_one_transaction(
     assert result.stdout.splitlines() == [*expected, *arguments]
 
 
-def test_long_lived_database_jobs_explicitly_enable_ci_upgrades() -> None:
-    for name, job in [
-        ("nixos-local-test.yml", "local-test"),
-        ("neon-integration-pg-matrix.yml", "integration"),
-    ]:
-        definition = workflow(name)["jobs"][job]
-        assert definition["env"]["PGFA_TEST_ALLOW_LEGACY_UPGRADE"] == "1"
-        assert "head.repo.full_name == github.repository" in definition["if"]
+def test_disposable_database_jobs_do_not_enable_legacy_upgrades_globally() -> None:
+    local = workflow("nixos-local-test.yml")["jobs"]["local-test"]
+    hosted = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
+    for job in (local, hosted):
+        assert "PGFA_TEST_ALLOW_LEGACY_UPGRADE" not in job["env"]
+    for step in local["steps"]:
+        assert "--allow-legacy-upgrade" not in step.get("run", "")
 
 
-def test_neon_installer_passes_explicit_opt_in() -> None:
-    steps = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]["steps"]
-    install = next(
-        step for step in steps if step.get("name") == "Install pgFirstAid function"
-    )
-    assert "ci_install.py --allow-legacy-upgrade" in install["run"]
+def test_hosted_matrix_checks_fresh_install_and_requires_isolated_upgrade() -> None:
+    job = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
+    installers = [
+        step for step in job["steps"] if "../ci_install.py" in step.get("run", "")
+    ]
+    assert len(installers) == 2
+    fresh, upgrade = installers
+    assert "--allow-legacy-upgrade" not in fresh["run"]
+    assert "PGDATABASE" not in fresh.get("env", {})
+    assert "--allow-legacy-upgrade" in upgrade["run"]
+    assert upgrade["env"]["PGDATABASE"] != job["env"]["PGDATABASE"]
+    assert "if" not in upgrade
+    assert not job.get("continue-on-error")
+    assert not upgrade.get("continue-on-error")
 
 
 def test_cloned_branch_installer_upgrades_before_installing_views(
