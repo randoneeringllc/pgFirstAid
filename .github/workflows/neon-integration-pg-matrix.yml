@@ -115,6 +115,41 @@ jobs:
           # surface much later as an UndefinedFunction in the pgTAP suite.
           psql -v ON_ERROR_STOP=1 -c "SELECT pg_firstaid() IS NOT NULL;"
 
+      - name: Verify supported legacy upgrade
+        env:
+          PGDATABASE: pgfirstaid_upgrade
+        run: |
+          createdb --maintenance-db=postgres "$PGDATABASE"
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION pg_stat_statements;
+          CREATE FUNCTION public.pg_firstaid() RETURNS TABLE (
+            severity text,
+            category text,
+            check_name text,
+            object_name text,
+            issue_description text,
+            current_value text,
+            recommended_action text,
+            documentation_link text
+          ) LANGUAGE sql AS $$
+            SELECT NULL::text, NULL::text, NULL::text, NULL::text,
+                   NULL::text, NULL::text, NULL::text, NULL::text
+            WHERE false;
+          $$;
+          SQL
+          uv run --frozen python ../ci_install.py --allow-legacy-upgrade
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM public.pg_firstaid() WHERE agent_prompt IS NOT NULL
+            ) THEN
+              RAISE EXCEPTION 'Upgraded pg_firstaid() returned no agent prompts';
+            END IF;
+          END;
+          $$;
+          SQL
+
       - name: Install managed view only
         run: |
           psql -v ON_ERROR_STOP=1 \
