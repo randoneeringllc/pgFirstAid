@@ -96,13 +96,11 @@ def _events(document: dict) -> set[str]:
 
 
 def test_repository_workflows_use_one_complete_policy() -> None:
-    guard = yaml.safe_load((WORKFLOW_DIR / "pr-workflow-guard.yml").read_text())
-    if _events(guard) == {"pull_request"}:
+    neon = yaml.safe_load((WORKFLOW_DIR / "neon-before-after-validate.yml").read_text())
+    if _events(neon) == {"workflow_dispatch"}:
         _assert_neon_validation_is_manual_only()
         _assert_hosted_matrices()
         return
-
-    assert _events(guard) == {"pull_request_target"}
     for workflow_name in PRIVILEGED_WORKFLOWS:
         workflow = (WORKFLOW_DIR / workflow_name).read_text()
         assert _events(yaml.safe_load(workflow)) == {
@@ -212,10 +210,13 @@ def test_pr_workflow_guard_is_trusted_base_only():
     workflow = (WORKFLOW_DIR / "pr-workflow-guard.yml").read_text()
     document = yaml.safe_load(workflow)
 
-    events = _events(document)
-    assert events in ({"pull_request_target"}, {"pull_request"})
+    assert _events(document) == {"pull_request_target"}
+    triggers = document.get(True) or document["on"]
+    assert triggers["pull_request_target"] == {
+        "branches": ["main"],
+        "types": ["opened", "synchronize", "reopened"],
+    }
     assert "name: Workflow Security Guard" in workflow
-    assert re.search(r"(?m)^    types: \[opened, synchronize, reopened\]\s*$", workflow)
     assert "permissions:\n  contents: read" in workflow
     assert re.search(r"(?m)^    runs-on: ubuntu-latest\s*$", workflow)
     assert re.search(
@@ -228,11 +229,10 @@ def test_pr_workflow_guard_is_trusted_base_only():
 
     checkout = document["jobs"]["workflow-security"]["steps"][0]
     assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"]["persist-credentials"] is False
-    if events == {"pull_request"}:
-        assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
-    else:
-        assert "ref" not in checkout["with"]
+    assert checkout["with"] == {
+        "persist-credentials": False,
+        "ref": "${{ github.event.pull_request.base.sha }}",
+    }
     # Guard must fetch PR files via the API as data, not by checking out PR head.
     assert "gh api" in workflow
     assert "repos/${HEAD_REPO}/contents/" in workflow
@@ -248,8 +248,7 @@ def test_pr_workflow_guard_is_trusted_base_only():
     assert len(install_steps) == 1
     assert install_steps[0].get("uses") == SETUP_UV_USES
 
-    if events == {"pull_request"}:
-        assert install_steps[0]["with"]["enable-cache"] is False
+    assert install_steps[0]["with"]["enable-cache"] is False
 
 
 def test_pr_workflow_guard_fetches_scraper_workflows():
