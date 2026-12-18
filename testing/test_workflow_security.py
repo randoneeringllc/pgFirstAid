@@ -8,11 +8,6 @@ REPO_ROOT = Path(__file__).parent.parent
 WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 
 
-PRIVILEGED_WORKFLOWS = (
-    "neon-before-after-validate.yml",
-    "neon-integration-pg-matrix.yml",
-    "nixos-local-test.yml",
-)
 GUARDED_JOB = re.compile(
     r"(?ms)^  [A-Za-z0-9_-]+:\n"
     r"(?:(?!^  [A-Za-z0-9_-]+:).)*?"
@@ -91,16 +86,41 @@ def _assert_pinned_uv_install(workflow: str) -> None:
     assert extra_setup_uv == [], extra_setup_uv
 
 
-def test_secret_backed_pr_jobs_skip_forks_before_runner_selection():
-    for workflow_name in PRIVILEGED_WORKFLOWS:
+def test_secret_backed_neon_validation_is_manual_only() -> None:
+    workflow = (WORKFLOW_DIR / "neon-before-after-validate.yml").read_text()
+    document = yaml.safe_load(workflow)
+    assert set(document.get(True) or document["on"]) == {"workflow_dispatch"}
+    job = document["jobs"]["before-after-validation"]
+    assert job["permissions"] == {"contents": "read"}
+    assert job["steps"][0]["with"] == {
+        "fetch-depth": 1,
+        "persist-credentials": False,
+    }
+
+
+def test_pr_matrices_use_disposable_postgres_without_repository_secrets() -> None:
+    for workflow_name in ("neon-integration-pg-matrix.yml", "nixos-local-test.yml"):
         workflow = (WORKFLOW_DIR / workflow_name).read_text()
-        assert re.search(r"(?m)^  pull_request_target:\s*$", workflow)
-        assert re.search(r"(?m)^  workflow_dispatch:\s*$", workflow)
-        assert GUARDED_JOB.search(workflow), (
-            f"{workflow_name} must guard its job before runs-on"
+        document = yaml.safe_load(workflow)
+        assert set(document.get(True) or document["on"]) == {
+            "pull_request",
+            "workflow_dispatch",
+        }
+        assert not re.search(r"\bsecrets\s*[.\[]", workflow), workflow_name
+        assert len(document["jobs"]) == 1, workflow_name
+        job = next(iter(document["jobs"].values()))
+        assert job["runs-on"] == "ubuntu-24.04", workflow_name
+        assert job["permissions"] == {"contents": "read"}
+        assert job["env"]["PGHOST"] == "127.0.0.1"
+        assert job["env"]["PGPORT"] == "55432"
+        assert job["services"]["postgres"]["ports"] == ["127.0.0.1:55432:5432"]
+        if workflow_name == "neon-integration-pg-matrix.yml":
+            seed = next(step for step in job["steps"] if "seed_and_validate.py" in step.get("run", ""))
+            assert "--require-pss-seed" in seed["run"]
+        assert job["services"]["postgres"]["image"] == (
+            "postgres:${{ matrix.postgres_version }}-bookworm"
         )
-        assert "persist-credentials: false" in workflow
-        assert "github.event.pull_request.head.sha || github.ref" in workflow
+        assert job["steps"][0]["with"]["persist-credentials"] is False
 
 
 def test_distributed_neon_template_uses_guarded_pull_request_target():
@@ -158,14 +178,18 @@ def test_release_drafter_uses_hosted_runner():
     assert "self-hosted" not in workflow
 
 
-def test_pr_workflow_guard_is_trusted_base_only():
+def test_pr_workflow_guard_checks_out_base_verifier() -> None:
     workflow = (WORKFLOW_DIR / "pr-workflow-guard.yml").read_text()
     document = yaml.safe_load(workflow)
 
     assert "name: Workflow Security Guard" in workflow
-    assert re.search(r"(?m)^  pull_request_target:\s*$", workflow)
-    assert re.search(r"(?m)^    types: \[opened, synchronize, reopened\]\s*$", workflow)
-    assert "permissions:\n  contents: read" in workflow
+    assert (document.get(True) or document["on"]) == {
+        "pull_request_target": {
+            "branches": ["main"],
+            "types": ["opened", "synchronize", "reopened"],
+        }
+    }
+    assert document["permissions"] == {"contents": "read"}
     assert re.search(r"(?m)^    runs-on: ubuntu-latest\s*$", workflow)
     assert re.search(
         r"(?m)^    name: Workflow Security Guard\s*$", workflow
@@ -175,8 +199,12 @@ def test_pr_workflow_guard_is_trusted_base_only():
     assert "workflow_run" not in workflow
     assert "persist-credentials: false" in workflow
 
-    # Guard must checkout base, not the PR head.
-    assert "ref: ${{ github.event.pull_request.head.sha }}" not in workflow
+    checkout = document["jobs"]["workflow-security"]["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {
+        "persist-credentials": False,
+        "ref": "${{ github.event.pull_request.base.sha }}",
+    }
     # Guard must fetch PR files via the API as data, not by checking out PR head.
     assert "gh api" in workflow
     assert "repos/${HEAD_REPO}/contents/" in workflow
@@ -191,10 +219,7 @@ def test_pr_workflow_guard_is_trusted_base_only():
     install_steps = _parse_install_uv_steps(workflow)
     assert len(install_steps) == 1
     assert install_steps[0].get("uses") == SETUP_UV_USES
-
-    # Guard trigger must be pull_request_target (Trusted context).
-    on_section = document.get(True) or document.get("on") or {}
-    assert "pull_request_target" in on_section
+    assert install_steps[0]["with"]["enable-cache"] is False
 
 
 def test_pr_workflow_guard_fetches_scraper_workflows():

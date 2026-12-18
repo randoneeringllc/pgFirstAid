@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import psycopg2
+import pytest
 
 from seed_and_validate import (
     _ALWAYS_FIRE,
@@ -129,10 +130,7 @@ def test_testing_suite_uses_psycopg2_not_psycopg() -> None:
 def test_integration_workflows_use_runner_python_on_self_hosted() -> None:
     repo_root = Path(__file__).parent.parent
 
-    for workflow_name in [
-        "neon-integration-pg-matrix.yml",
-        "managed-db-validate.yml",
-    ]:
+    for workflow_name in ["managed-db-validate.yml"]:
         workflow = (repo_root / ".github" / "workflows" / workflow_name).read_text()
         assert "actions/setup-python" not in workflow
         assert "astral-sh/setup-uv" not in workflow
@@ -295,10 +293,18 @@ def test_classify_pss_state_marks_installed_but_unqueryable_as_not_seeded():
                 )
             raise AssertionError(query)
 
-    installed, seeded = classify_pss_state(FakeConn(), psql_seed_succeeded=False)
+    installed, seeded = classify_pss_state(FakeConn(), psql_seed_succeeded=True)
 
     assert installed is True
     assert seeded is False
+
+    with pytest.raises(RuntimeError, match="pg_stat_statements is not queryable"):
+        classify_pss_state(FakeConn(), psql_seed_succeeded=True, require_seed=True)
+
+
+def test_required_pss_seed_rejects_workload_sql_failure() -> None:
+    with pytest.raises(RuntimeError, match="workload SQL failed"):
+        classify_pss_state(None, psql_seed_succeeded=False, require_seed=True)
 
 
 def test_managed_sql_guards_pg_stat_statements_prerequisite_errors():

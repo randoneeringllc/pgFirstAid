@@ -65,8 +65,9 @@ Regression tests for this helper use `PGFA_CI_INSTALL_TEST_DSN` and run with `uv
 `testing/test_ci_wiring.py` checks opt-in routing without database access and runs in PR Safe Checks.
 Set `PGFA_TEST_NIX_PYTHON` to a Nix Python interpreter to also run the real binary-driver import regression in a fresh uv environment without `LD_LIBRARY_PATH`.
 
-`pull_request_target` loads workflow definitions from the base branch.
-When a PR changes those definitions, dispatch the workflow with the PR branch as its ref to validate the updated configuration before merging.
+The pull request matrices run the proposed workflow and code on GitHub-hosted runners with disposable PostgreSQL databases.
+The secret-backed Neon Before/After workflow runs by manual dispatch from a reviewed ref.
+See [workflow notes](../../.github/workflows/README.md#workflow-guard-cutover) for the guard rollout.
 
 ## Run tests
 

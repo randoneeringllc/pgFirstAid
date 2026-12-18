@@ -261,15 +261,15 @@ def run_psql_file(params: dict, path: Path) -> bool:
         "ON_ERROR_STOP=1",
     ]
     try:
-        result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+        )
     except FileNotFoundError:
         print("  SKIP: psql not found — pg_stat_statements seed skipped")
         return False
     if result.returncode != 0:
         print(f"  WARNING: psql exited {result.returncode}:\n{result.stderr[:500]}")
         return False
-    if result.stdout.strip():
-        print(f"  psql output:\n{result.stdout[:1000]}")
     return True
 
 
@@ -297,11 +297,15 @@ def is_extension_installed(test_conn: PgConnection, extension_name: str) -> bool
 
 
 def classify_pss_state(
-    test_conn: PgConnection, psql_seed_succeeded: bool
+    test_conn: PgConnection, psql_seed_succeeded: bool, *, require_seed: bool = False
 ) -> tuple[bool, bool]:
     """Return whether pg_stat_statements is installed and fully seedable."""
+    if require_seed and not psql_seed_succeeded:
+        raise RuntimeError("pg_stat_statements workload SQL failed; see psql output.")
     installed = is_extension_installed(test_conn, "pg_stat_statements")
     seeded = psql_seed_succeeded and installed and is_pss_queryable(test_conn)
+    if require_seed and not seeded:
+        raise RuntimeError("pg_stat_statements is not queryable after workload seeding.")
     return installed, seeded
 
 
@@ -935,6 +939,11 @@ def parse_args() -> argparse.Namespace:
         default=False,
         help="Install view_pgFirstAid_managed.sql and query v_pgfirstAid instead of pg_firstaid()",
     )
+    parser.add_argument(
+        "--require-pss-seed",
+        action="store_true",
+        help="Fail if the pg_stat_statements workload fails or its stats are unavailable",
+    )
     return parser.parse_args()
 
 
@@ -995,16 +1004,18 @@ def main() -> int:
         # connection before propagating the error.
         try:
             pss_extension_installed, pss_seeded = classify_pss_state(
-                test_conn, psql_seed_succeeded
+                test_conn, psql_seed_succeeded, require_seed=args.require_pss_seed
             )
         except Error:
             test_conn.close()
             test_conn = connect_test(params)
             try:
                 pss_extension_installed, pss_seeded = classify_pss_state(
-                    test_conn, psql_seed_succeeded
+                    test_conn, psql_seed_succeeded, require_seed=args.require_pss_seed
                 )
             except Error:
+                if args.require_pss_seed:
+                    raise
                 print(
                     "  WARNING: classify_pss_state failed twice; "
                     "treating pg_stat_statements as unavailable"
@@ -1020,26 +1031,27 @@ def main() -> int:
         replication_slot_created = try_create_replication_slot(test_conn)
 
         # --- Live session threads ---------------------------------------------
-        print("Starting live session threads...")
-        _threads, stop_event = start_session_threads(params, admin_conn)
+        if os.environ.get("PGFA_TEST_SKIP_SESSION_CHECKS") != "1":
+            print("Starting live session threads...")
+            _threads, stop_event = start_session_threads(params, admin_conn)
 
-        # Wait for the long query to appear as an active query (>30s threshold).
-        print(
-            "Waiting 35s for active query threshold (Top 10 Expensive Active Queries)..."
-        )
-        if not _wait_for_active_query(admin_conn, min_seconds=35, timeout=60):
+            # Wait for the long query to appear as an active query (>30s threshold).
             print(
-                "  WARNING: long query did not reach 35s threshold — check may not fire"
+                "Waiting 35s for active query threshold (Top 10 Expensive Active Queries)..."
             )
+            if not _wait_for_active_query(admin_conn, min_seconds=35, timeout=60):
+                print(
+                    "  WARNING: long query did not reach 35s threshold — check may not fire"
+                )
 
-        # Wait for idle-in-transaction and long-running query (>5 min threshold).
-        print(
-            "Waiting 6 minutes for 5-minute session thresholds "
-            "(Long Running Queries, Idle In Transaction)..."
-        )
-        for minute in range(1, 7):
-            time.sleep(60)
-            print(f"  {minute}/6 minutes elapsed")
+            # Wait for idle-in-transaction and long-running query (>5 min threshold).
+            print(
+                "Waiting 6 minutes for 5-minute session thresholds "
+                "(Long Running Queries, Idle In Transaction)..."
+            )
+            for minute in range(1, 7):
+                time.sleep(60)
+                print(f"  {minute}/6 minutes elapsed")
 
         # --- PSS diagnostic (before validation) --------------------------------
         if pss_seeded:
@@ -1061,6 +1073,9 @@ def main() -> int:
                         f"  PSS diagnostic: query failed ({e}) — downgrading pss_seeded"
                     )
                     pss_seeded = False
+
+        if args.require_pss_seed and not pss_seeded:
+            raise RuntimeError("pg_stat_statements became unavailable before validation.")
 
         # --- Validate ---------------------------------------------------------
         target = "v_pgfirstAid" if managed else "pg_firstAid()"
