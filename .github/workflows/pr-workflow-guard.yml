@@ -2,6 +2,7 @@ name: Workflow Security Guard
 
 on:
   pull_request_target:
+    branches: [main]
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -17,6 +18,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@f677139bbe7f9c59b41e40162b753c062f5d49a3 # v5.2.0
@@ -28,7 +30,7 @@ jobs:
         with:
           version: "0.12.9"
           checksum: "ec7a99cd05e0cd7f80243f135ce1361c76835cb0ee60055d14d20eba8eba1460"
-          enable-cache: true
+          enable-cache: false
 
       - name: Sync dependencies
         run: uv sync --frozen
