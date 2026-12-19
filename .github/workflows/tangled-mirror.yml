@@ -35,7 +35,7 @@ jobs:
           git -C "$GITHUB_WORKSPACE" fetch --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
             refs/heads/main:refs/heads/main 'refs/tags/v*:refs/tags/v*'
       - name: Push main and release tags
-        uses: randoneering/tangled-mirror@4ca88a3e4c48632b363f31723ec96ebac913825b
+        uses: randoneering/tangled-mirror@a2c9bc7bd85249f9812a38dfc6e668df7da8b788
         env:
           GIT_ALLOW_PROTOCOL: ssh
         with:
