@@ -36,6 +36,11 @@ name: Neon Before/After Validation
 on:
   workflow_dispatch:
     inputs:
+      test_target:
+        description: 'Run before/after validation or the PostgreSQL 19 managed smoke test'
+        type: choice
+        options: [before-after, pg19-smoke]
+        default: before-after
       branch_name:
         description: 'Neon branch name (default: auto-generated)'
         required: false
@@ -92,12 +97,46 @@ jobs:
           fi
           uv --version
 
+      - name: Select Neon project
+        id: project
+        env:
+          TEST_TARGET: ${{ inputs.test_target }}
+          DEFAULT_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          PG19_PROJECT_ID: ${{ vars.NEON_PG19_PROJECT_ID }}
+          PG19_DATABASE: ${{ vars.NEON_PG19_DATABASE }}
+          PG19_ROLE: ${{ vars.NEON_PG19_ROLE }}
+        run: |
+          project_id="$DEFAULT_PROJECT_ID"
+          database=neondb
+          role=neondb_owner
+          if [[ "$TEST_TARGET" == pg19-smoke ]]; then
+            if [[ -z "$PG19_PROJECT_ID" || "$PG19_PROJECT_ID" == "$DEFAULT_PROJECT_ID" ]]; then
+              echo "::error::Set NEON_PG19_PROJECT_ID to a separate PostgreSQL 19 test project."
+              exit 1
+            fi
+            if [[ -z "$PG19_DATABASE" || -z "$PG19_ROLE" ]]; then
+              echo "::error::Set NEON_PG19_DATABASE and NEON_PG19_ROLE for the PostgreSQL 19 test project."
+              exit 1
+            fi
+            project_id="$PG19_PROJECT_ID"
+            database="$PG19_DATABASE"
+            role="$PG19_ROLE"
+          fi
+          if [[ -z "$project_id" ]]; then
+            echo "::error::No Neon project ID configured for $TEST_TARGET."
+            exit 1
+          fi
+          printf 'id=%s\ndatabase=%s\nrole=%s\n' "$project_id" "$database" "$role" >> "$GITHUB_OUTPUT"
+
       - name: Set branch name
         id: branch-name
         env:
+          TEST_TARGET: ${{ inputs.test_target }}
           REQUESTED_BRANCH_NAME: ${{ inputs.branch_name }}
         run: |
-          if [ -n "$REQUESTED_BRANCH_NAME" ]; then
+          if [[ "$TEST_TARGET" == pg19-smoke ]]; then
+            echo "name=pgfa-pg19-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          elif [ -n "$REQUESTED_BRANCH_NAME" ]; then
             echo "name=$REQUESTED_BRANCH_NAME" >> "$GITHUB_OUTPUT"
           else
             echo "name=${BRANCH_PREFIX}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -107,11 +146,42 @@ jobs:
         id: create-branch
         uses: neondatabase/create-branch-action@v6
         with:
-          project_id: ${{ vars.NEON_PROJECT_ID }}
+          project_id: ${{ steps.project.outputs.id }}
+          database: ${{ steps.project.outputs.database }}
+          role: ${{ steps.project.outputs.role }}
           branch_name: ${{ steps.branch-name.outputs.name }}
           api_key: ${{ secrets.NEON_API_KEY }}
 
+      - name: Run PostgreSQL 19 managed smoke test
+        if: inputs.test_target == 'pg19-smoke'
+        env:
+          DB_URL: ${{ steps.create-branch.outputs.db_url }}
+        run: |
+          if [[ -z "$DB_URL" ]]; then
+            echo "::error::Neon did not return a branch connection string."
+            exit 1
+          fi
+          actual_major=$(psql "$DB_URL" -XAt -v ON_ERROR_STOP=1 \
+            -c "SELECT current_setting('server_version_num')::integer / 10000")
+          if [[ "$actual_major" != 19 ]]; then
+            echo "::error::Expected PostgreSQL 19, got $actual_major."
+            exit 1
+          fi
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+          \i view_pgFirstAid_managed.sql
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM v_pgfirstaid WHERE check_name = 'PostgreSQL Version') THEN
+              RAISE EXCEPTION 'Managed view did not return the PostgreSQL Version check';
+            END IF;
+          END;
+          $$;
+          SQL
+          echo 'PostgreSQL 19 managed view returned the PostgreSQL Version check.'
+
       - name: Install pgFirstAid on branch
+        if: inputs.test_target != 'pg19-smoke'
         env:
           DB_URL: ${{ steps.create-branch.outputs.db_url }}
         run: |
@@ -123,6 +193,7 @@ jobs:
           EOF
 
       - name: Pre-change baseline
+        if: inputs.test_target != 'pg19-smoke'
         id: baseline
         env:
           DB_URL: ${{ steps.create-branch.outputs.db_url }}
@@ -151,6 +222,7 @@ jobs:
           EOF
 
       - name: Apply changes
+        if: inputs.test_target != 'pg19-smoke'
         env:
           DB_URL: ${{ steps.create-branch.outputs.db_url }}
           CHANGE_FILES: ${{ inputs.change_files }}
@@ -173,6 +245,7 @@ jobs:
           fi
 
       - name: Post-change comparison
+        if: inputs.test_target != 'pg19-smoke'
         id: comparison
         env:
           DB_URL: ${{ steps.create-branch.outputs.db_url }}
@@ -205,6 +278,7 @@ jobs:
           EOF
 
       - name: Compare critical counts
+        if: inputs.test_target != 'pg19-smoke'
         id: gate
         env:
           DB_URL: ${{ steps.create-branch.outputs.db_url }}
@@ -230,7 +304,7 @@ jobs:
         if: always()
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+          PROJECT_ID: ${{ steps.project.outputs.id }}
           BRANCH_ID: ${{ steps.create-branch.outputs.branch_id }}
         run: |
           if [ -z "$BRANCH_ID" ]; then

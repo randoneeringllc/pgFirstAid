@@ -155,6 +155,37 @@ def test_hosted_matrix_checks_fresh_install_and_requires_isolated_upgrade() -> N
     assert not upgrade.get("continue-on-error")
 
 
+def test_neon_pg19_smoke_uses_selected_project_for_create_and_cleanup() -> None:
+    document = workflow("neon-before-after-validate.yml")
+    target = document[True]["workflow_dispatch"]["inputs"]["test_target"]
+    assert target["options"] == ["before-after", "pg19-smoke"]
+    assert target["default"] == "before-after"
+    steps = {
+        step["name"]: step
+        for step in document["jobs"]["before-after-validation"]["steps"]
+    }
+    select = steps["Select Neon project"]
+    assert select["env"]["PG19_PROJECT_ID"] == "${{ vars.NEON_PG19_PROJECT_ID }}"
+    project = "${{ steps.project.outputs.id }}"
+    assert select["env"]["PG19_DATABASE"] == "${{ vars.NEON_PG19_DATABASE }}"
+    assert select["env"]["PG19_ROLE"] == "${{ vars.NEON_PG19_ROLE }}"
+    branch_inputs = steps["Create Neon branch"]["with"]
+    assert branch_inputs["project_id"] == project
+    assert branch_inputs["database"] == "${{ steps.project.outputs.database }}"
+    assert branch_inputs["role"] == "${{ steps.project.outputs.role }}"
+    assert steps["Delete Neon branch"]["env"]["PROJECT_ID"] == project
+    assert steps["Delete Neon branch"]["if"] == "always()"
+    smoke = steps["Run PostgreSQL 19 managed smoke test"]
+    assert smoke["if"] == "inputs.test_target == 'pg19-smoke'"
+    assert "server_version_num" in smoke["run"]
+    assert "view_pgFirstAid_managed.sql" in smoke["run"]
+    for name in (
+        "Install pgFirstAid on branch", "Pre-change baseline", "Apply changes",
+        "Post-change comparison", "Compare critical counts",
+    ):
+        assert steps[name]["if"] == "inputs.test_target != 'pg19-smoke'"
+
+
 def test_cloned_branch_installer_upgrades_before_installing_views(
     command_environment: dict[str, str],
 ) -> None:
