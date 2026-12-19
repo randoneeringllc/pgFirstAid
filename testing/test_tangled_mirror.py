@@ -52,6 +52,10 @@ def test_mirror_fetches_only_main_and_release_tags(tmp_path: Path) -> None:
 def test_mirror_uses_pinned_fork_with_nondestructive_settings() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text())
     job = workflow["jobs"]["mirror"]
+    assert job["if"] == (
+        "github.repository == 'randoneeringllc/pgFirstAid' "
+        "&& github.ref == 'refs/heads/main'"
+    )
     assert job["environment"] == "tangled-mirror"
     assert job["env"]["GIT_CONFIG_NOSYSTEM"] == "1"
     assert job["env"]["GIT_CONFIG_GLOBAL"] == "/dev/null"

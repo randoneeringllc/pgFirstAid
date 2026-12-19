@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   mirror:
-    if: github.repository == 'randoneering/pgFirstAid' && github.ref == 'refs/heads/main'
+    if: github.repository == 'randoneeringllc/pgFirstAid' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: tangled-mirror
