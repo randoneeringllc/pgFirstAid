@@ -218,7 +218,7 @@ Copy any workflow file to `.github/workflows/` in your repo. See [`workflows/REA
 
 ## Compatibility
 
-- **PostgreSQL 10+** - Supported, with active automated validation focused on PostgreSQL 15-18
+- **PostgreSQL 10+** - Supported, with automated validation on PostgreSQL 15 through 19. See [workflow testing notes](.github/workflows/README.md#pull-request-validation).
 - **PostgreSQL 9.x** - Most features work (minor syntax adjustments may be needed)
 - Works with PostgreSQL-compatible databases, including Amazon RDS, Aurora, Azure Database for PostgreSQL, GCP Cloud SQL, and self-hosted PostgreSQL
 - Automated managed-database validation is active for AWS today. Azure and GCP support is best-effort until we can fund those test environments.

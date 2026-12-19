@@ -22,7 +22,7 @@ Leave merged catalog updates in place unless review identifies a correction.
 
 ## Pull request validation
 
-- **Local Workflow Tests** (`nixos-local-test.yml`) runs the workflow harnesses for qualifying PRs across PostgreSQL 15 through 18.
+- **Local Workflow Tests** (`nixos-local-test.yml`) runs the workflow harnesses for qualifying PRs across PostgreSQL 15 through 19.
 - **Managed-Mode Integration** (`neon-integration-pg-matrix.yml`) runs pytest, pgTAP, and `seed_and_validate.py --managed` for qualifying PRs across the same versions.
   It tests the managed SQL path on local PostgreSQL, without connecting to Neon.
 - Both matrices run on GitHub-hosted Ubuntu with a disposable PostgreSQL service per job and no repository secrets.
@@ -30,6 +30,27 @@ Leave merged catalog updates in place unless review identifies a correction.
 - **Workflow Security Guard** uses `pull_request_target` for PRs targeting `main`.
   It checks out the base commit and fetches only PR workflow YAML as data.
   Keep CODEOWNERS review for workflow changes.
+
+## Run compatibility tests locally
+
+From the repository root, point `PGFA_PROMPT_TEST_DSN` at a disposable PostgreSQL 19 database.
+The full suite requires `pg_stat_statements` in `shared_preload_libraries`.
+Leave the extension uninstalled in the test database so the fixtures can create it.
+The self-hosted checks expect the configured log directory to exist.
+
+```bash
+uv run --frozen pytest -q -rs \
+  testing/test_function_installation.py testing/test_view_installation.py \
+  testing/test_query_context.py testing/test_agent_prompts.py
+```
+
+The Docker/psql cases skip unless `PGFA_SQL_TEST_CONTAINER` names an approved disposable container on the runner.
+For no-preload coverage, point the DSN at a separate disposable server without `pg_stat_statements` preloaded and run only these cases:
+
+```bash
+uv run --frozen pytest -q -rs \
+  testing/test_query_context.py::test_installed_statement_stats_work_without_preload
+```
 
 ## Workflow Guard cutover
 
