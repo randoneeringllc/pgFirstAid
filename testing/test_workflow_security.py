@@ -118,8 +118,7 @@ def test_pr_matrices_use_disposable_postgres_without_repository_secrets() -> Non
             seed = next(step for step in job["steps"] if "seed_and_validate.py" in step.get("run", ""))
             assert "--require-pss-seed" in seed["run"]
         assert job["services"]["postgres"]["image"] == (
-            "${{ matrix.postgres_version == '19' && 'postgres:19-trixie' || "
-            "format('postgres:{0}-bookworm', matrix.postgres_version) }}"
+            "postgres:${{ matrix.postgres_version }}-bookworm"
         )
         assert job["steps"][0]["with"]["persist-credentials"] is False
 
