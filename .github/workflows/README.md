@@ -1,5 +1,22 @@
 # Workflow Notes
 
+## Tangled mirror
+
+**Mirror to Tangled** copies GitHub `main` and `v*` tags to Tangled on pushes to `main`, hourly, and on manual runs from `main`.
+The hourly run catches tags created without a push to `main`.
+The workflow never force-pushes, prunes refs, or updates other branches.
+It pins the [hardened Tangled Mirror fork](https://github.com/randoneering/tangled-mirror/tree/harden/ssh-trust) to a commit SHA.
+Review and test changes before updating the pin.
+
+1. Grant a dedicated Tangled account write access to pgFirstAid only and register its SSH public key with Tangled.
+2. In GitHub, create the `tangled-mirror` environment and allow deployments from the `main` branch only.
+   Do not allow tags.
+3. Add the corresponding private key as environment secret `TANGLED_SSH_KEY` and the independently verified `tangled.org` SSH host key, in `known_hosts` format, as environment variable `TANGLED_KNOWN_HOSTS`.
+4. After merging the workflow, run **Mirror to Tangled** from `main` and compare `main` and the release tags on both hosts.
+
+If the push rejects an update, inspect the two refs before retrying.
+Push from local checkouts to GitHub only once the mirror is active.
+
 ## Weekly PostgreSQL catalog maintenance
 
 `release-notes-scout.yml` runs weekly or by manual dispatch from the default branch.

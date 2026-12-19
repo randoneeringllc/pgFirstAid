@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -107,6 +108,15 @@ def test_report_client_pins_all_queries_to_one_transaction(
     if stdin:
         expected.append("--file=-")
     assert result.stdout.splitlines() == [*expected, *arguments]
+
+
+def test_pr_safe_checks_collect_mirror_contract_tests() -> None:
+    steps = workflow("pr-safe-checks.yml")["jobs"]["safe-checks"]["steps"]
+    contract_tests = next(
+        step for step in steps if step["name"] == "Run pure contract tests"
+    )
+    arguments = shlex.split(contract_tests["run"].replace("\\\n", ""))
+    assert "testing/test_tangled_mirror.py" in arguments
 
 
 def test_hosted_database_matrices_cover_postgres_15_through_19() -> None:

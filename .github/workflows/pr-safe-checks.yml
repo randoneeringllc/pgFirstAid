@@ -42,6 +42,7 @@ jobs:
           uv run pytest -q \
             testing/test_workflow_security.py \
             testing/test_ci_wiring.py \
+            testing/test_tangled_mirror.py \
             testing/test_seed_and_validate.py \
             tools/tests/test_sync_sql_helpers.py \
             tools/tests/test_sql_installer.py \
