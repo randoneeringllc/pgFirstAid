@@ -114,54 +114,14 @@ See [agent prompts and upgrades](docs/health-checks/agent-prompts.md) for detail
 
 ## Usage Tips
 
-### Filter by Severity
+Filter results by severity or category:
 
 ```sql
--- Show only critical issues
-SELECT * FROM pg_firstAid() WHERE severity = 'CRITICAL';
-
-SELECT * FROM v_pgfirstAid WHERE severity = 'MEDIUM';
-
--- Show critical and high priority issues
-SELECT * FROM pg_firstAid() WHERE severity IN ('CRITICAL', 'HIGH');
-
-SELECT * FROM v_pgfirstAid WHERE severity IN ('CRITICAL', 'HIGH');
+SELECT * FROM pg_firstaid() WHERE severity IN ('CRITICAL', 'HIGH');
+SELECT * FROM pg_firstaid() WHERE category = 'Table Health';
 ```
 
-### Filter by Category
-
-1. Table Health
-2. Query Health
-3. Replication Health
-4. System Health
-5. Database Health
-
-```sql
--- Check table health   
-SELECT * FROM v_pgfirstAid WHERE category = 'Table Health';
-```
-
-### Count Issues by Severity
-
-```sql
-SELECT severity, COUNT(*) as issue_count
-FROM pg_firstAid()
-GROUP BY severity
-ORDER BY MIN(CASE severity
-    WHEN 'CRITICAL' THEN 1
-    WHEN 'HIGH' THEN 2
-    WHEN 'MEDIUM' THEN 3
-    WHEN 'LOW' THEN 4
-    ELSE 5 END);
-```
-
-## When to Run
-
-- **Daily** - Quick health check as part of morning routine
-- **Before Deployment** - Catch potential issues before they impact production
-- **After Major Changes** - Verify database health after schema modifications or data migrations
-- **Performance Troubleshooting** - First step when investigating slow queries or system issues
-- **Capacity Planning** - Regular monitoring to track database growth trends
+If you installed a view, use `FROM v_pgfirstaid` instead.
 
 ## Important Notes
 
@@ -193,17 +153,7 @@ pgFirstAid is designed to be lightweight and safe to run on production systems:
 
 ## CI/CD Integration
 
-Drop-in GitHub Actions workflows in [`workflows/`](workflows/) for integrating pgFirstAid into your pipeline:
-
-| Workflow | Purpose |
-|----------|---------|
-| [`pgfirstaid-pr-audit.yml`](workflows/pgfirstaid-pr-audit.yml) | Posts a health audit on every PR |
-| [`pre-post-migration-validate.yml`](workflows/pre-post-migration-validate.yml) | Gates deployments on migration safety |
-| [`neon-before-after-validate.yml`](workflows/neon-before-after-validate.yml) | Isolated before/after checks via Neon branching |
-| [`db-health-checks.yml`](workflows/db-health-checks.yml) | Scheduled daily health monitoring |
-| [`managed-db-validate.yml`](workflows/managed-db-validate.yml) | Cloud-specific compatibility validation |
-
-Copy any workflow file to `.github/workflows/` in your repo. See [`workflows/README.md`](workflows/README.md) for setup and configuration.
+See the [GitHub Actions workflow examples](workflows/README.md) for setup and configuration.
 
 ## Testing
 

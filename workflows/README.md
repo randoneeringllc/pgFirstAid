@@ -26,6 +26,17 @@ Keep `PGFIRSTAID_VERSION` pinned to a release you have tested.
 
 ## Available Workflows
 
+| Workflow | Purpose |
+|----------|---------|
+| [PR audit](pgfirstaid-pr-audit.yml) | Post a database health summary on pull requests |
+| [Migration validation](pre-post-migration-validate.yml) | Block deployments when migrations introduce critical findings |
+| [Neon before/after validation](neon-before-after-validate.yml) | Compare findings on an isolated Neon branch |
+| [Scheduled health checks](db-health-checks.yml) | Monitor database health on a schedule |
+| [Managed database validation](managed-db-validate.yml) | Validate pgFirstAid on AWS, GCP, or Azure |
+
+Copy the workflow you need into `.github/workflows/` in your repository.
+Follow its setup steps below for any companion scripts, variables, and secrets.
+
 ### 1. `pgfirstaid-pr-audit.yml` - **PR Developer Feedback**
 
 Posts a pgFirstAid audit summary as a PR comment on every push. Gives developers immediate visibility into database health impact of their changes without leaving the PR.
