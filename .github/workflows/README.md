@@ -51,7 +51,8 @@ Pass `change_files` to choose SQL files, or leave it blank to discover SQL files
 The workflow reports results in the run log and attempts to delete the temporary Neon branch after validation.
 
 Choose `pg19-smoke` to test a separate Neon PostgreSQL 19 project configured in the `NEON_PG19_PROJECT_ID` variable.
-The existing `NEON_API_KEY` secret must have access to that project.
+Set `NEON_PG19_DATABASE` and `NEON_PG19_ROLE` to the database and role on that project's parent branch.
+The existing `NEON_API_KEY` secret must have access to the PG19 project.
 The smoke test creates its own temporary branch, verifies the server major, installs the managed view, and checks that it returns a PostgreSQL Version finding.
 It does not apply migrations or use the optional branch name.
 

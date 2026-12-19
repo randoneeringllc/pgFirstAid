@@ -146,7 +146,12 @@ def test_neon_pg19_smoke_uses_selected_project_for_create_and_cleanup() -> None:
     select = steps["Select Neon project"]
     assert select["env"]["PG19_PROJECT_ID"] == "${{ vars.NEON_PG19_PROJECT_ID }}"
     project = "${{ steps.project.outputs.id }}"
-    assert steps["Create Neon branch"]["with"]["project_id"] == project
+    assert select["env"]["PG19_DATABASE"] == "${{ vars.NEON_PG19_DATABASE }}"
+    assert select["env"]["PG19_ROLE"] == "${{ vars.NEON_PG19_ROLE }}"
+    branch_inputs = steps["Create Neon branch"]["with"]
+    assert branch_inputs["project_id"] == project
+    assert branch_inputs["database"] == "${{ steps.project.outputs.database }}"
+    assert branch_inputs["role"] == "${{ steps.project.outputs.role }}"
     assert steps["Delete Neon branch"]["env"]["PROJECT_ID"] == project
     assert steps["Delete Neon branch"]["if"] == "always()"
     smoke = steps["Run PostgreSQL 19 managed smoke test"]

@@ -103,20 +103,30 @@ jobs:
           TEST_TARGET: ${{ inputs.test_target }}
           DEFAULT_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
           PG19_PROJECT_ID: ${{ vars.NEON_PG19_PROJECT_ID }}
+          PG19_DATABASE: ${{ vars.NEON_PG19_DATABASE }}
+          PG19_ROLE: ${{ vars.NEON_PG19_ROLE }}
         run: |
           project_id="$DEFAULT_PROJECT_ID"
+          database=neondb
+          role=neondb_owner
           if [[ "$TEST_TARGET" == pg19-smoke ]]; then
             if [[ -z "$PG19_PROJECT_ID" || "$PG19_PROJECT_ID" == "$DEFAULT_PROJECT_ID" ]]; then
               echo "::error::Set NEON_PG19_PROJECT_ID to a separate PostgreSQL 19 test project."
               exit 1
             fi
+            if [[ -z "$PG19_DATABASE" || -z "$PG19_ROLE" ]]; then
+              echo "::error::Set NEON_PG19_DATABASE and NEON_PG19_ROLE for the PostgreSQL 19 test project."
+              exit 1
+            fi
             project_id="$PG19_PROJECT_ID"
+            database="$PG19_DATABASE"
+            role="$PG19_ROLE"
           fi
           if [[ -z "$project_id" ]]; then
             echo "::error::No Neon project ID configured for $TEST_TARGET."
             exit 1
           fi
-          printf 'id=%s\n' "$project_id" >> "$GITHUB_OUTPUT"
+          printf 'id=%s\ndatabase=%s\nrole=%s\n' "$project_id" "$database" "$role" >> "$GITHUB_OUTPUT"
 
       - name: Set branch name
         id: branch-name
@@ -137,6 +147,8 @@ jobs:
         uses: neondatabase/create-branch-action@v6
         with:
           project_id: ${{ steps.project.outputs.id }}
+          database: ${{ steps.project.outputs.database }}
+          role: ${{ steps.project.outputs.role }}
           branch_name: ${{ steps.branch-name.outputs.name }}
           api_key: ${{ secrets.NEON_API_KEY }}
 
