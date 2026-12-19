@@ -1,4 +1,4 @@
-name: Local Workflow Tests (PG15-PG18)
+name: Local Workflow Tests (PG15-PG19)
 
 on:
   workflow_dispatch:
@@ -12,6 +12,7 @@ on:
           - '16'
           - '17'
           - '18'
+          - '19'
         default: '16'
       cloud_provider:
         description: 'Cloud provider label (for managed DB test output)'
@@ -48,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres_version: ${{ fromJSON(inputs.postgres_version && format('["{0}"]', inputs.postgres_version) || '["15","16","17","18"]') }}
+        postgres_version: ${{ fromJSON(inputs.postgres_version && format('["{0}"]', inputs.postgres_version) || '["15","16","17","18","19"]') }}
 
     services:
       postgres:
@@ -102,6 +103,11 @@ jobs:
           docker restart "$POSTGRES_CONTAINER"
           for attempt in {1..30}; do
             if psql -XAtqc 'SHOW shared_preload_libraries' | grep -Fxq pg_stat_statements; then
+              actual_major=$(psql -XAtqc "SELECT current_setting('server_version_num')::integer / 10000")
+              if [[ "$actual_major" != "$PG_VERSION" ]]; then
+                echo "::error::Expected PostgreSQL $PG_VERSION, got $actual_major."
+                exit 1
+              fi
               exit 0
             fi
             sleep 1

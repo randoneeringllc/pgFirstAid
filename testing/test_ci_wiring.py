@@ -119,6 +119,27 @@ def test_pr_safe_checks_collect_mirror_contract_tests() -> None:
     assert "testing/test_tangled_mirror.py" in arguments
 
 
+def test_hosted_database_matrices_cover_postgres_15_through_19() -> None:
+    majors = ["15", "16", "17", "18", "19"]
+    local_workflow = workflow("nixos-local-test.yml")
+    local = local_workflow["jobs"]["local-test"]
+    managed = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
+    inputs = local_workflow[True]["workflow_dispatch"]["inputs"]
+    assert inputs["postgres_version"]["options"] == majors
+    assert '\'["15","16","17","18","19"]\'' in (
+        local["strategy"]["matrix"]["postgres_version"]
+    )
+    assert managed["strategy"]["matrix"]["postgres_version"] == majors
+    for job in (local, managed):
+        assert not job.get("continue-on-error")
+        assert job["env"]["PG_VERSION"] == "${{ matrix.postgres_version }}"
+        prepare = next(
+            step for step in job["steps"] if step["name"] == "Prepare disposable PostgreSQL"
+        )
+        assert "server_version_num" in prepare["run"]
+        assert not prepare.get("continue-on-error")
+
+
 def test_disposable_database_jobs_do_not_enable_legacy_upgrades_globally() -> None:
     local = workflow("nixos-local-test.yml")["jobs"]["local-test"]
     hosted = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
@@ -142,6 +163,37 @@ def test_hosted_matrix_checks_fresh_install_and_requires_isolated_upgrade() -> N
     assert "if" not in upgrade
     assert not job.get("continue-on-error")
     assert not upgrade.get("continue-on-error")
+
+
+def test_neon_pg19_smoke_uses_selected_project_for_create_and_cleanup() -> None:
+    document = workflow("neon-before-after-validate.yml")
+    target = document[True]["workflow_dispatch"]["inputs"]["test_target"]
+    assert target["options"] == ["before-after", "pg19-smoke"]
+    assert target["default"] == "before-after"
+    steps = {
+        step["name"]: step
+        for step in document["jobs"]["before-after-validation"]["steps"]
+    }
+    select = steps["Select Neon project"]
+    assert select["env"]["PG19_PROJECT_ID"] == "${{ vars.NEON_PG19_PROJECT_ID }}"
+    project = "${{ steps.project.outputs.id }}"
+    assert select["env"]["PG19_DATABASE"] == "${{ vars.NEON_PG19_DATABASE }}"
+    assert select["env"]["PG19_ROLE"] == "${{ vars.NEON_PG19_ROLE }}"
+    branch_inputs = steps["Create Neon branch"]["with"]
+    assert branch_inputs["project_id"] == project
+    assert branch_inputs["database"] == "${{ steps.project.outputs.database }}"
+    assert branch_inputs["role"] == "${{ steps.project.outputs.role }}"
+    assert steps["Delete Neon branch"]["env"]["PROJECT_ID"] == project
+    assert steps["Delete Neon branch"]["if"] == "always()"
+    smoke = steps["Run PostgreSQL 19 managed smoke test"]
+    assert smoke["if"] == "inputs.test_target == 'pg19-smoke'"
+    assert "server_version_num" in smoke["run"]
+    assert "view_pgFirstAid_managed.sql" in smoke["run"]
+    for name in (
+        "Install pgFirstAid on branch", "Pre-change baseline", "Apply changes",
+        "Post-change comparison", "Compare critical counts",
+    ):
+        assert steps[name]["if"] == "inputs.test_target != 'pg19-smoke'"
 
 
 def test_cloned_branch_installer_upgrades_before_installing_views(
