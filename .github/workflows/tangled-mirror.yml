@@ -1,0 +1,50 @@
+name: Mirror to Tangled
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tangled-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'randoneering/pgFirstAid' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: tangled-mirror
+    env:
+      GIT_CONFIG_NOSYSTEM: '1'
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_COUNT: '0'
+      GIT_CONFIG_PARAMETERS: ''
+    steps:
+      - name: Fetch main and release tags
+        shell: bash
+        env:
+          GIT_ALLOW_PROTOCOL: https
+        run: |
+          set -euo pipefail
+          git -C "$GITHUB_WORKSPACE" init --bare --quiet --initial-branch=main
+          git -C "$GITHUB_WORKSPACE" fetch --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            refs/heads/main:refs/heads/main 'refs/tags/v*:refs/tags/v*'
+      - name: Push main and release tags
+        uses: randoneering/tangled-mirror@4ca88a3e4c48632b363f31723ec96ebac913825b
+        env:
+          GIT_ALLOW_PROTOCOL: ssh
+        with:
+          repo: did:plc:oj7as4z75bjldulnxyuvduhd
+          ssh-key: ${{ secrets.TANGLED_SSH_KEY }}
+          known-hosts: ${{ vars.TANGLED_KNOWN_HOSTS }}
+          branches: main
+          tags: 'true'
+          mirror: 'false'
+          prune: 'false'
+          force: 'false'
+          force-tags: 'false'
