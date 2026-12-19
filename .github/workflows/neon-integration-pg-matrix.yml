@@ -1,4 +1,4 @@
-name: Managed-Mode Integration (PG15-PG18)
+name: Managed-Mode Integration (PG15-PG19)
 
 on:
   workflow_dispatch:
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres_version: ["15", "16", "17", "18"]
+        postgres_version: ["15", "16", "17", "18", "19"]
 
     name: PG${{ matrix.postgres_version }} (managed mode)
     defaults:
@@ -39,7 +39,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:${{ matrix.postgres_version }}-bookworm
+        image: ${{ matrix.postgres_version == '19' && 'postgres:19-trixie' || format('postgres:{0}-bookworm', matrix.postgres_version) }}
         env:
           POSTGRES_USER: pgfirstaid
           POSTGRES_PASSWORD: local-ci
@@ -53,6 +53,7 @@ jobs:
           --health-retries 20
 
     env:
+      PG_VERSION: ${{ matrix.postgres_version }}
       PGHOST: 127.0.0.1
       PGPORT: "55432"
       PGUSER: pgfirstaid
@@ -93,6 +94,11 @@ jobs:
           docker restart "$POSTGRES_CONTAINER"
           for attempt in {1..30}; do
             if psql -XAtqc 'SHOW shared_preload_libraries' | grep -Fxq pg_stat_statements; then
+              actual_major=$(psql -XAtqc "SELECT current_setting('server_version_num')::integer / 10000")
+              if [[ "$actual_major" != "$PG_VERSION" ]]; then
+                echo "::error::Expected PostgreSQL $PG_VERSION, got $actual_major."
+                exit 1
+              fi
               exit 0
             fi
             sleep 1

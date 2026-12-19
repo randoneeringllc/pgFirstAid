@@ -109,6 +109,27 @@ def test_report_client_pins_all_queries_to_one_transaction(
     assert result.stdout.splitlines() == [*expected, *arguments]
 
 
+def test_hosted_database_matrices_cover_postgres_15_through_19() -> None:
+    majors = ["15", "16", "17", "18", "19"]
+    local_workflow = workflow("nixos-local-test.yml")
+    local = local_workflow["jobs"]["local-test"]
+    managed = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
+    inputs = local_workflow[True]["workflow_dispatch"]["inputs"]
+    assert inputs["postgres_version"]["options"] == majors
+    assert '\'["15","16","17","18","19"]\'' in (
+        local["strategy"]["matrix"]["postgres_version"]
+    )
+    assert managed["strategy"]["matrix"]["postgres_version"] == majors
+    for job in (local, managed):
+        assert not job.get("continue-on-error")
+        assert job["env"]["PG_VERSION"] == "${{ matrix.postgres_version }}"
+        prepare = next(
+            step for step in job["steps"] if step["name"] == "Prepare disposable PostgreSQL"
+        )
+        assert "server_version_num" in prepare["run"]
+        assert not prepare.get("continue-on-error")
+
+
 def test_disposable_database_jobs_do_not_enable_legacy_upgrades_globally() -> None:
     local = workflow("nixos-local-test.yml")["jobs"]["local-test"]
     hosted = workflow("neon-integration-pg-matrix.yml")["jobs"]["integration"]
