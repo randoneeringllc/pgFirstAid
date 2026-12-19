@@ -360,7 +360,7 @@ $statement$, '@statement_stats@', stats_view);
  end;
 
  begin
- return query execute pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(pg_catalog.replace($statement$
+ return query execute pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(pg_catalog.replace($statement$
  select
  'MEDIUM' as severity,
  'Query Health' as category,
@@ -378,6 +378,7 @@ $statement$, '@statement_stats@', stats_view);
                 ', observed_max_exec_time_ms: ' || round((@optional_max_exec_time@), 2) ||
                 coalesce(', minmax_stats_since: ' || (@optional_minmax_stats_since@), '')
            end, '') ||
+ (@optional_plan_counts@) ||
  ', total_exec_time_ms: ' || round(pss.total_exec_time::numeric, 2) || ', query: ' ||
  left(regexp_replace(pss.query, E'[\n\r\t]+', ' ', 'g'), 350) as current_value,
  'Check plan stability with EXPLAIN (ANALYZE, BUFFERS), update statistics, and review parameterized execution paths' as recommended_action,
@@ -398,7 +399,11 @@ $statement$, '@statement_stats@', stats_view);
 $statement$, '@optional_min_exec_time@',
  case when 'min_exec_time' = any(stats_columns) then 'pss.min_exec_time::numeric' else 'NULL::numeric' end), '@optional_max_exec_time@',
  case when 'max_exec_time' = any(stats_columns) then 'pss.max_exec_time::numeric' else 'NULL::numeric' end), '@optional_minmax_stats_since@',
- case when 'minmax_stats_since' = any(stats_columns) then 'pss.minmax_stats_since::text' else 'NULL::text' end), '@statement_stats@', stats_view);
+ case when 'minmax_stats_since' = any(stats_columns) then 'pss.minmax_stats_since::text' else 'NULL::text' end), '@optional_plan_counts@',
+ case when stats_columns @> array['generic_plan_calls', 'custom_plan_calls']
+      then $counts$coalesce(', generic_plan_calls: ' || pss.generic_plan_calls ||
+                 ', custom_plan_calls: ' || pss.custom_plan_calls, '')$counts$
+      else $counts$''$counts$ end), '@statement_stats@', stats_view);
  exception when undefined_column or insufficient_privilege then
     null;
  end;

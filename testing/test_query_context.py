@@ -369,6 +369,53 @@ def test_execution_share_and_variance_range(synthetic_workload: tuple[PgConnecti
         assert all("observed_min_exec_time_ms: 0.50" in text and "observed_max_exec_time_ms: 30.00" in text for text in variance)
 
 
+@pytest.mark.parametrize("case", ["both", "zero", "missing", "null", "unreadable"])
+def test_variance_includes_plan_counts_only_when_available(
+    synthetic_workload: tuple[PgConnection, str], case: str,
+) -> None:
+    conn, installer = synthetic_workload
+    counts = (0, 0) if case == "zero" else (7, None if case == "null" else 13)
+    with conn.cursor() as cur:
+        cur.execute("""
+            ALTER TABLE workload_fixture_stats.pg_stat_statements
+                ADD COLUMN IF NOT EXISTS generic_plan_calls bigint,
+                ADD COLUMN IF NOT EXISTS custom_plan_calls bigint;
+        """)
+        cur.execute("""
+            INSERT INTO workload_fixture_stats.pg_stat_statements
+              (dbid, userid, toplevel, queryid, query, calls, total_exec_time,
+               mean_exec_time, stddev_exec_time, generic_plan_calls, custom_plan_calls)
+            SELECT oid, 10::oid, true, 101, 'variance fixture', 20, 100, 5, 10, %s, %s
+            FROM pg_database WHERE datname = current_database()
+        """, counts)
+        if case == "missing":
+            cur.execute("""
+                ALTER TABLE workload_fixture_stats.pg_stat_statements
+                DROP COLUMN custom_plan_calls
+            """)
+        cur.execute((ROOT / installer).read_text())
+        if case == "unreadable":
+            cur.execute("""
+                CREATE ROLE plan_counts_reader NOLOGIN;
+                GRANT USAGE ON SCHEMA workload_fixture_stats TO plan_counts_reader;
+                GRANT SELECT (dbid, userid, toplevel, queryid, query, calls, total_exec_time,
+                              mean_exec_time, stddev_exec_time, generic_plan_calls)
+                ON workload_fixture_stats.pg_stat_statements TO plan_counts_reader;
+                SET LOCAL ROLE plan_counts_reader;
+            """)
+        cur.execute("""
+            SELECT severity, current_value FROM pgfirstaid_pg_stat_statements_checks()
+            WHERE check_name = 'High Runtime Variance Queries'
+        """)
+        (severity, evidence), = cur.fetchall()
+    assert severity == "MEDIUM"
+    if case in {"both", "zero"}:
+        assert f"generic_plan_calls: {counts[0]}, custom_plan_calls: {counts[1]}" in evidence
+    else:
+        assert "generic_plan_calls:" not in evidence
+        assert "custom_plan_calls:" not in evidence
+
+
 @pytest.mark.parametrize("access", ["no_schema", "column_grants", "no_userid"])
 def test_restricted_statement_stats_preserve_compatible_findings(
     synthetic_workload: tuple[PgConnection, str], access: str,

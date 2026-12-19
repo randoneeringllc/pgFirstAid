@@ -44,6 +44,8 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Top 10 Queries by Temp Block Spills** *(pg_stat_statements)*
 - **Low Cache Hit Ratio Queries** *(pg_stat_statements)*
 - **High Runtime Variance Queries** *(pg_stat_statements)* - Includes observed min/max when available. These values are extrema, not percentiles.
+  On PostgreSQL 19, the finding also shows generic and custom plan call counts when the installed extension exposes both to the reader.
+  The counts describe plan use; they do not establish why execution time varies.
 - **High Calls Low Value Queries** *(pg_stat_statements)*
 - **High Rows Per Call Queries** *(pg_stat_statements)*
 - **High Shared Block Reads Per Call Queries** *(pg_stat_statements)*
