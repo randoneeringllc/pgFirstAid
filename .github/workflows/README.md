@@ -50,6 +50,11 @@ It uses the self-hosted NixOS runner, the `NEON_API_KEY` secret, and the `NEON_P
 Pass `change_files` to choose SQL files, or leave it blank to discover SQL files under `migrations/`.
 The workflow reports results in the run log and attempts to delete the temporary Neon branch after validation.
 
+Choose `pg19-smoke` to test a separate Neon PostgreSQL 19 project configured in the `NEON_PG19_PROJECT_ID` variable.
+The existing `NEON_API_KEY` secret must have access to that project.
+The smoke test creates its own temporary branch, verifies the server major, installs the managed view, and checks that it returns a PostgreSQL Version finding.
+It does not apply migrations or use the optional branch name.
+
 ## Reusable: `managed-db-validate.yml`
 
 `managed-db-validate.yml` installs `pgFirstAid.sql`, recreates `view_pgFirstAid_managed.sql`, runs integration tests including the pgTAP-backed checks, and then runs `testing/seed_and_validate.py --managed` against the same target.
