@@ -741,6 +741,8 @@ _REPLICATION_CHECKS: frozenset[str] = frozenset(
 # Checks intentionally not seeded.
 _NEVER_SEEDED: frozenset[str] = frozenset(
     {
+        "Autovacuum Priority",
+        "Logical Sequence Synchronization Errors",
         "High Connection Count",
         "Replication Slots Near Max Wal Size",
         "Table Bloat (Detailed)",

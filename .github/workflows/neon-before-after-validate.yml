@@ -177,6 +177,42 @@ jobs:
             END IF;
           END;
           $$;
+          DO $signals$
+          DECLARE
+            signals record;
+            missing text[] := ARRAY[]::text[];
+          BEGIN
+            SELECT coalesce(has_table_privilege(
+                       to_regclass('pg_catalog.pg_stat_autovacuum_scores'), 'SELECT'), false)
+                       AS autovacuum_scores_readable,
+                   EXISTS (SELECT FROM pg_attribute a
+                           WHERE a.attrelid = to_regclass('pg_catalog.pg_stat_subscription_stats')
+                             AND a.attname = 'sync_seq_error_count' AND NOT a.attisdropped
+                             AND has_column_privilege(a.attrelid, a.attnum, 'SELECT'))
+                       AS sequence_error_count_visible,
+                   (SELECT count(*) = 2 FROM pg_extension e
+                    JOIN pg_class c ON c.relnamespace = e.extnamespace
+                    JOIN pg_attribute a ON a.attrelid = c.oid
+                    WHERE e.extname = 'pg_stat_statements' AND c.relname = 'pg_stat_statements'
+                      AND a.attname IN ('generic_plan_calls', 'custom_plan_calls')
+                      AND NOT a.attisdropped AND has_column_privilege(c.oid, a.attnum, 'SELECT'))
+                       AS both_plan_counts_visible
+            INTO signals;
+            IF NOT signals.autovacuum_scores_readable THEN
+              missing := array_append(missing, 'autovacuum priority scores');
+            END IF;
+            IF NOT signals.sequence_error_count_visible THEN
+              missing := array_append(missing, 'sequence synchronization error count');
+            END IF;
+            IF NOT signals.both_plan_counts_visible THEN
+              missing := array_append(missing, 'generic and custom plan counts');
+            END IF;
+            IF cardinality(missing) > 0 THEN
+              RAISE EXCEPTION 'Missing PostgreSQL 19 diagnostic signals: %', array_to_string(missing, ', ');
+            END IF;
+            RAISE NOTICE 'All three PostgreSQL 19 diagnostic signals are readable.';
+          END;
+          $signals$;
           SQL
           echo 'PostgreSQL 19 managed view returned the PostgreSQL Version check.'
 

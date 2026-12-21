@@ -22,6 +22,9 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Tables Larger Than 100GB** - Identifies tables that are larger than 100GB
 - **Tables With More Than 200 Columns** - List tables with more than 200 columns. You should probably look into those...
 - **Autovacuum Disabled On Table** - User tables with `autovacuum_enabled = false`. Bloat, XID wraparound risk, and stale stats accumulate silently
+- **Autovacuum Priority** *(PostgreSQL 19)* - Shows up to ten relations PostgreSQL marks eligible for vacuum or analyze, ranked by score.
+  The finding includes the component scores and wraparound flag.
+  A high score alone does not show that autovacuum is falling behind.
 - **listen_addresses Wildcard** - `listen_addresses = '*'` exposes PostgreSQL on every network interface; bind to specific IPs only
 - **Timestamp Without Time Zone** - User columns typed `timestamp without time zone`. PostgreSQL silently strips TZ info; cross-region and DST reads can produce wrong results
 - **Known CVE Affecting Your Version** - Curated CVEs from the PostgreSQL security index matching your running version. One row per CVE that affects a version range containing `server_version_num`; upgrade to the first fixed minor to remediate. Covers PG 15-18.
@@ -32,6 +35,8 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Low Index Efficiency** - Indexes with poor selectivity (scan-to-tuple ratio >1000)
 - **Excessive Sequential Scans** - Tables with high sequential scan activity that may benefit from indexes
 - **High Connection Count** - More than 50 active connections potentially impacting performance
+- **Logical Sequence Synchronization Errors** *(PostgreSQL 19)* - Shows subscriptions in the report database with recorded sequence synchronization errors and the statistics reset time.
+  The count can include past failures; check current synchronization state and subscriber logs before acting.
 - **Replication Slots With High WAL Retention** - Replication slots that have 90% of max wal setting
 - **Long Running Queries** - Queries that have been running for 5 minutes or more
 - **Blocked and Blocking Queries** - Queries that are currently blocked or blocking other queries at the time you run pg_firstAid
@@ -44,6 +49,8 @@ See [agent remediation prompts](agent-prompts.md) for usage, safety guidance, an
 - **Top 10 Queries by Temp Block Spills** *(pg_stat_statements)*
 - **Low Cache Hit Ratio Queries** *(pg_stat_statements)*
 - **High Runtime Variance Queries** *(pg_stat_statements)* - Includes observed min/max when available. These values are extrema, not percentiles.
+  On PostgreSQL 19, the finding also shows generic and custom plan call counts when the installed extension exposes both to the reader.
+  The counts describe plan use; they do not establish why execution time varies.
 - **High Calls Low Value Queries** *(pg_stat_statements)*
 - **High Rows Per Call Queries** *(pg_stat_statements)*
 - **High Shared Block Reads Per Call Queries** *(pg_stat_statements)*
