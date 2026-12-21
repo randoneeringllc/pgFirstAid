@@ -177,6 +177,19 @@ jobs:
             END IF;
           END;
           $$;
+          SELECT coalesce(has_table_privilege(
+                     to_regclass('pg_catalog.pg_stat_autovacuum_scores'), 'SELECT'), false)
+                     AS autovacuum_scores_readable,
+                 EXISTS (SELECT FROM information_schema.columns
+                         WHERE table_schema = 'pg_catalog' AND table_name = 'pg_stat_subscription_stats'
+                           AND column_name = 'sync_seq_error_count')
+                     AS sequence_error_count_visible,
+                 (SELECT count(*) = 2 FROM information_schema.columns c
+                  JOIN pg_namespace n ON n.nspname = c.table_schema
+                  JOIN pg_extension e ON e.extnamespace = n.oid AND e.extname = 'pg_stat_statements'
+                  WHERE c.table_name = 'pg_stat_statements'
+                    AND c.column_name IN ('generic_plan_calls', 'custom_plan_calls'))
+                     AS both_plan_counts_visible;
           SQL
           echo 'PostgreSQL 19 managed view returned the PostgreSQL Version check.'
 
