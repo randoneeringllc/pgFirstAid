@@ -501,6 +501,8 @@ def test_autovacuum_priority_report(
 ) -> None:
     conn, installer = workload_insights_database
     with conn.cursor() as cur:
+        cur.execute("SELECT NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_stat_statements')")
+        assert cur.fetchone() == (True,)
         cur.execute("""
             CREATE SCHEMA priority_fixture;
             CREATE TABLE priority_fixture.pg_stat_autovacuum_scores AS
@@ -580,6 +582,8 @@ def test_sequence_sync_errors_are_scoped_to_report_database(
 ) -> None:
     conn, installer = workload_insights_database
     with conn.cursor() as cur:
+        cur.execute("SELECT NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_stat_statements')")
+        assert cur.fetchone() == (True,)
         cur.execute("""
             CREATE SCHEMA sequence_fixture;
             CREATE TABLE sequence_fixture.pg_stat_subscription_stats AS
@@ -607,6 +611,7 @@ def test_sequence_sync_errors_are_scoped_to_report_database(
         assert not findings
         return
     finding, = findings
+    assert finding["category"] == "Replication Health"
     assert finding["object_name"] == "fixture_1"
     assert "sync_seq_error_count: 1" in finding["current_value"]
     assert "stats_reset: 2026-01-03 04:05:06" in finding["current_value"]

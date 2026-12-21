@@ -189,6 +189,13 @@ def test_neon_pg19_smoke_uses_selected_project_for_create_and_cleanup() -> None:
     assert smoke["if"] == "inputs.test_target == 'pg19-smoke'"
     assert "server_version_num" in smoke["run"]
     assert "view_pgFirstAid_managed.sql" in smoke["run"]
+    assert "ON_ERROR_STOP=1" in smoke["run"]
+    for signal in (
+        "autovacuum_scores_readable",
+        "sequence_error_count_visible",
+        "both_plan_counts_visible",
+    ):
+        assert f"IF NOT signals.{signal} THEN" in smoke["run"]
     for name in (
         "Install pgFirstAid on branch", "Pre-change baseline", "Apply changes",
         "Post-change comparison", "Compare critical counts",

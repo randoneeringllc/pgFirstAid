@@ -65,7 +65,7 @@ begin
         BEGIN
             RETURN QUERY EXECUTE $sequence$
                 SELECT 'MEDIUM' AS severity,
-                       'Replication' AS category,
+                       'Replication Health' AS category,
                        'Logical Sequence Synchronization Errors' AS check_name,
                        pg_catalog.quote_ident(s.subname) AS object_name,
                        'Sequence synchronization errors were recorded since statistics last reset.' AS issue_description,
