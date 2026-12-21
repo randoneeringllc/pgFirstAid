@@ -78,6 +78,59 @@ declare
  scoped_columns text;
  workload_rows jsonb;
 begin
+    IF pg_catalog.to_regclass('pg_catalog.pg_stat_autovacuum_scores') IS NOT NULL THEN
+        BEGIN
+            RETURN QUERY EXECUTE $vacuum$
+                    SELECT 'INFO' AS severity,
+                           'Table Health' AS category,
+                           'Autovacuum Priority' AS check_name,
+                           pg_catalog.format('%I.%I', schemaname, relname) AS object_name,
+                           'PostgreSQL marked this relation as eligible for vacuum or analyze.' AS issue_description,
+                           pg_catalog.format(
+                               'priority_rank: %s, score: %s, xid_score: %s, mxid_score: %s, vacuum_score: %s, vacuum_insert_score: %s, analyze_score: %s, do_vacuum: %s, do_analyze: %s, for_wraparound: %s',
+                               lpad(row_number() OVER (ORDER BY score DESC NULLS LAST, relid)::text, 2, '0'),
+                               score, xid_score, mxid_score, vacuum_score, vacuum_insert_score,
+                               analyze_score, do_vacuum::text, do_analyze::text, for_wraparound::text
+                           ) AS current_value,
+                           'Compare repeated samples with autovacuum activity and blockers before changing settings.' AS recommended_action,
+                           'https://www.postgresql.org/docs/19/routine-vacuuming.html#AUTOVACUUM-PRIORITY' AS documentation_link,
+                           5 AS severity_order
+                    FROM (
+                        SELECT relid, schemaname, relname, score, xid_score, mxid_score,
+                               vacuum_score, vacuum_insert_score, analyze_score,
+                               do_vacuum, do_analyze, for_wraparound
+                        FROM pg_catalog.pg_stat_autovacuum_scores
+                        WHERE do_vacuum OR do_analyze
+                        ORDER BY score DESC NULLS LAST, relid
+                        LIMIT 10
+                    ) AS ranked
+            $vacuum$;
+        EXCEPTION WHEN insufficient_privilege OR undefined_table OR undefined_column THEN
+            NULL;
+        END;
+    END IF;
+    IF pg_catalog.to_regclass('pg_catalog.pg_stat_subscription_stats') IS NOT NULL THEN
+        BEGIN
+            RETURN QUERY EXECUTE $sequence$
+                SELECT 'MEDIUM' AS severity,
+                       'Replication' AS category,
+                       'Logical Sequence Synchronization Errors' AS check_name,
+                       pg_catalog.quote_ident(s.subname) AS object_name,
+                       'Sequence synchronization errors were recorded since statistics last reset.' AS issue_description,
+                       pg_catalog.format('sync_seq_error_count: %s, stats_reset: %s',
+                           st.sync_seq_error_count, coalesce(st.stats_reset::text, 'unknown')) AS current_value,
+                       'Review subscriber logs and current sequence synchronization state before acting.' AS recommended_action,
+                       'https://www.postgresql.org/docs/19/logical-replication-sequences.html' AS documentation_link,
+                       3 AS severity_order
+                FROM pg_catalog.pg_stat_subscription_stats st
+                JOIN pg_catalog.pg_subscription s ON s.oid = st.subid
+                WHERE s.subdbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
+                  AND st.sync_seq_error_count > 0
+            $sequence$;
+        EXCEPTION WHEN insufficient_privilege OR undefined_table OR undefined_column THEN
+            NULL;
+        END;
+    END IF;
  select n.nspname, n.oid, s.oid, i.oid
  into stats_schema, stats_namespace, stats_oid, info_oid
  from pg_catalog.pg_extension e
@@ -699,6 +752,8 @@ BEGIN
         WHEN 'Unused Large Index' THEN
             $guide$Zero scans alone never justify dropping an index. Resolve the reported index and inspect its full definition, validity, constraints, dependencies, replica identity, statistics reset time, and workload coverage, including replicas and infrequent jobs. Observe a representative period before discussing removal. Preserve required indexes and include a recreation plan and concurrent-operation restrictions in any approved proposal.$guide$
 
+        WHEN 'Logical Sequence Synchronization Errors' THEN
+            $guide$Check the subscription's sequence synchronization state and subscriber logs. Compare a fresh error count with the recorded reset time to distinguish new errors from historical ones. Confirm the publisher and subscriber sequence identities and ownership before proposing a repair. Do not advance or reset sequence values without an approved cutover plan.$guide$
         WHEN 'Inactive Replication Slots' THEN
             $guide$Verify the exact slot in pg_replication_slots, its database, slot type, active consumer, restart_lsn, confirmed_flush_lsn where applicable, and retained WAL. Check consumer ownership, outage duration, disk headroom, and replication recovery requirements. Inactivity may be temporary. Never drop or advance a slot automatically; either can lose required WAL and force consumer resynchronization. Bind the verified slot name as a value in any proposed function call.$guide$
         WHEN 'Table Bloat (Detailed)' THEN
@@ -2895,7 +2950,8 @@ from
 order by
 	hr.severity_order,
 	hr.category,
-	hr.check_name;
+	hr.check_name,
+	CASE WHEN hr.check_name = 'Autovacuum Priority' THEN hr.current_value END;
 -- Clean up
  drop table health_results;
 end;

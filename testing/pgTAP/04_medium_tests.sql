@@ -2,7 +2,18 @@ BEGIN;
 -- Cache results once; querying inline per-assertion multiplies execution cost by N.
 CREATE TEMP TABLE _pgfa_func_results AS SELECT * FROM pg_firstAid();
 CREATE TEMP TABLE _pgfa_view_results AS SELECT * FROM v_pgfirstaid;
-SELECT plan(20);
+SELECT plan(22);
+
+SELECT is(
+    (SELECT count(*) FROM _pgfa_func_results WHERE check_name = 'Logical Sequence Synchronization Errors'),
+    0::bigint,
+    'Function reports no sequence synchronization errors without a failing subscription'
+);
+SELECT is(
+    (SELECT count(*) FROM _pgfa_view_results WHERE check_name = 'Logical Sequence Synchronization Errors'),
+    0::bigint,
+    'View reports no sequence synchronization errors without a failing subscription'
+);
 
 SELECT ok(
     (SELECT count(*) >= 0 FROM _pgfa_func_results WHERE check_name = 'Missing FK Index'),

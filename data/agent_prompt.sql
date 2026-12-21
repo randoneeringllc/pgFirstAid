@@ -28,6 +28,8 @@ BEGIN
         WHEN 'Unused Large Index' THEN
             $guide$Zero scans alone never justify dropping an index. Resolve the reported index and inspect its full definition, validity, constraints, dependencies, replica identity, statistics reset time, and workload coverage, including replicas and infrequent jobs. Observe a representative period before discussing removal. Preserve required indexes and include a recreation plan and concurrent-operation restrictions in any approved proposal.$guide$
 
+        WHEN 'Logical Sequence Synchronization Errors' THEN
+            $guide$Check the subscription's sequence synchronization state and subscriber logs. Compare a fresh error count with the recorded reset time to distinguish new errors from historical ones. Confirm the publisher and subscriber sequence identities and ownership before proposing a repair. Do not advance or reset sequence values without an approved cutover plan.$guide$
         WHEN 'Inactive Replication Slots' THEN
             $guide$Verify the exact slot in pg_replication_slots, its database, slot type, active consumer, restart_lsn, confirmed_flush_lsn where applicable, and retained WAL. Check consumer ownership, outage duration, disk headroom, and replication recovery requirements. Inactivity may be temporary. Never drop or advance a slot automatically; either can lose required WAL and force consumer resynchronization. Bind the verified slot name as a value in any proposed function call.$guide$
         WHEN 'Table Bloat (Detailed)' THEN

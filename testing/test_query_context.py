@@ -131,7 +131,10 @@ def test_installed_statement_stats_work_without_preload(
             pytest.skip("Requires a disposable server without preloaded pg_stat_statements")
         cur.execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
         cur.execute((ROOT / installer).read_text())
-        cur.execute("SELECT check_name, issue_description FROM pgfirstaid_pg_stat_statements_checks()")
+        cur.execute("""
+            SELECT check_name, issue_description FROM pgfirstaid_pg_stat_statements_checks()
+            WHERE category = 'Query Health'
+        """)
         findings = cur.fetchall()
     assert findings == [("Query Statistics Coverage", "Insufficient data: top-level scope unavailable")]
 
@@ -160,7 +163,10 @@ def test_workload_insights_without_extension(
         if cur.fetchone():
             pytest.skip("Requires a disposable database without pg_stat_statements installed")
         cur.execute((ROOT / installer).read_text())
-        cur.execute("SELECT count(*) FROM pgfirstaid_pg_stat_statements_checks()")
+        cur.execute("""
+            SELECT count(*) FROM pgfirstaid_pg_stat_statements_checks()
+            WHERE category = 'Query Health'
+        """)
         assert cur.fetchone() == (0,)
 
 
@@ -440,7 +446,10 @@ def test_restricted_statement_stats_preserve_compatible_findings(
             if access == "column_grants":
                 cur.execute("GRANT SELECT (userid) ON workload_fixture_stats.pg_stat_statements TO workload_fixture_reader")
         cur.execute("SET LOCAL ROLE workload_fixture_reader")
-        cur.execute("SELECT check_name, current_value, issue_description FROM pgfirstaid_pg_stat_statements_checks()")
+        cur.execute("""
+            SELECT check_name, current_value, issue_description
+            FROM pgfirstaid_pg_stat_statements_checks() WHERE category = 'Query Health'
+        """)
         findings = {name: (value, description) for name, value, description in cur.fetchall()}
     if access != "no_schema":
         coverage, description = findings["Query Statistics Coverage"]
@@ -484,6 +493,124 @@ def test_execution_ranking_formats_only_limited_previews(synthetic_workload: tup
         pending.extend(plan.get("Plans", ()))
     assert root["Actual Rows"] == 10
     assert preview_counts and max(preview_counts) == 10
+
+
+@pytest.mark.parametrize("case", ["eligible", "missing", "restricted"])
+def test_autovacuum_priority_report(
+    workload_insights_database: tuple[PgConnection, str], case: str,
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE SCHEMA priority_fixture;
+            CREATE TABLE priority_fixture.pg_stat_autovacuum_scores AS
+            SELECT n::oid AS relid, 'fixture'::name AS schemaname,
+                   ('table_' || n)::name AS relname,
+                   CASE WHEN n = 13 THEN 99 WHEN n = 12 THEN 10 ELSE 5 END::float8 AS score,
+                   2::float8 AS xid_score, 3::float8 AS mxid_score,
+                   4::float8 AS vacuum_score, 5::float8 AS vacuum_insert_score,
+                   6::float8 AS analyze_score,
+                   n <= 11 AS do_vacuum, n = 12 AS do_analyze,
+                   n = 1 AS for_wraparound
+            FROM generate_series(1, 13) n;
+        """)
+        catalog = "priority_fixture.pg_stat_autovacuum_scores"
+        if case == "missing":
+            catalog = "priority_fixture.missing_scores"
+        cur.execute((ROOT / installer).read_text().replace(
+            "pg_catalog.pg_stat_autovacuum_scores", catalog,
+        ))
+        if case == "restricted":
+            cur.execute("""
+                CREATE ROLE priority_fixture_reader NOLOGIN;
+                GRANT USAGE ON SCHEMA priority_fixture TO priority_fixture_reader;
+                GRANT pg_monitor, pg_read_server_files TO priority_fixture_reader;
+                GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text),
+                    pg_catalog.pg_stat_file(text) TO priority_fixture_reader;
+            """)
+            if installer != "pgFirstAid.sql":
+                cur.execute("GRANT SELECT ON v_pgfirstaid TO priority_fixture_reader")
+            cur.execute("SET LOCAL ROLE priority_fixture_reader")
+    rows = report_rows(conn, installer)
+    findings = {row["object_name"]: row for row in rows
+                if row["check_name"] == "Autovacuum Priority"}
+    assert any(row["check_name"] == "PostgreSQL Version" for row in rows)
+    if case != "eligible":
+        assert not findings
+        return
+    assert list(findings) == ["fixture.table_12", *(f"fixture.table_{n}" for n in range(1, 10))]
+    assert "do_analyze: true" in findings["fixture.table_12"]["current_value"]
+    assert all(row["severity"] == "INFO" for row in findings.values())
+    evidence = findings["fixture.table_1"]["current_value"]
+    assert "vacuum_insert_score: 5" in evidence
+    assert "for_wraparound: true" in evidence
+
+
+def test_pg19_catalog_checks_run_as_monitor(
+    workload_insights_database: tuple[PgConnection, str],
+) -> None:
+    conn, installer = workload_insights_database
+    if conn.server_version < 190000:
+        pytest.skip("Requires PostgreSQL 19 catalog signals")
+    with conn.cursor() as cur:
+        cur.execute((ROOT / installer).read_text())
+        cur.execute("""
+            CREATE ROLE pgfa_catalog_monitor NOLOGIN;
+            GRANT pg_monitor TO pgfa_catalog_monitor;
+            SET LOCAL ROLE pgfa_catalog_monitor;
+            SELECT count(*) FROM pg_catalog.pg_stat_autovacuum_scores;
+        """)
+        assert cur.fetchone()[0] > 0
+        cur.execute("""
+            SELECT count(st.sync_seq_error_count)
+            FROM pg_catalog.pg_stat_subscription_stats st
+            JOIN pg_catalog.pg_subscription s ON s.oid = st.subid
+            WHERE s.subdbid = (SELECT oid FROM pg_database WHERE datname = current_database());
+        """)
+        cur.execute("""
+            SELECT count(*) FROM pgfirstaid_pg_stat_statements_checks()
+            WHERE check_name = 'Autovacuum Priority';
+        """)
+        assert cur.fetchone()[0] <= 10
+
+
+@pytest.mark.parametrize("case", ["recorded", "missing_column"])
+def test_sequence_sync_errors_are_scoped_to_report_database(
+    workload_insights_database: tuple[PgConnection, str], case: str,
+) -> None:
+    conn, installer = workload_insights_database
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE SCHEMA sequence_fixture;
+            CREATE TABLE sequence_fixture.pg_stat_subscription_stats AS
+            SELECT n::oid AS subid, n::bigint AS sync_seq_error_count,
+                   '2026-01-03 04:05:06+00'::timestamptz AS stats_reset
+            FROM generate_series(0, 2) n;
+            CREATE TABLE sequence_fixture.pg_subscription AS
+            SELECT n::oid AS oid, ('fixture_' || n)::name AS subname,
+                   CASE WHEN n = 2 THEN 0::oid ELSE d.oid END AS subdbid
+            FROM pg_database d CROSS JOIN generate_series(0, 2) n
+            WHERE d.datname = current_database();
+        """)
+        if case == "missing_column":
+            cur.execute("""
+                ALTER TABLE sequence_fixture.pg_stat_subscription_stats
+                DROP COLUMN sync_seq_error_count
+            """)
+        source = (ROOT / installer).read_text()
+        for relation in ("pg_stat_subscription_stats", "pg_subscription"):
+            source = source.replace(f"pg_catalog.{relation}", f"sequence_fixture.{relation}")
+        cur.execute(source)
+    findings = [row for row in report_rows(conn, installer)
+                if row["check_name"] == "Logical Sequence Synchronization Errors"]
+    if case == "missing_column":
+        assert not findings
+        return
+    finding, = findings
+    assert finding["object_name"] == "fixture_1"
+    assert "sync_seq_error_count: 1" in finding["current_value"]
+    assert "stats_reset: 2026-01-03 04:05:06" in finding["current_value"]
+    assert finding["agent_prompt"]
 
 
 def report_rows(conn: PgConnection, installer: str) -> list[dict[str, str]]:

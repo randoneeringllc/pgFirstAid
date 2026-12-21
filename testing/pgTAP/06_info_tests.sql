@@ -2,7 +2,7 @@ BEGIN;
 -- Cache results once; querying inline per-assertion multiplies execution cost by N.
 CREATE TEMP TABLE _pgfa_func_results AS SELECT * FROM pg_firstAid();
 CREATE TEMP TABLE _pgfa_view_results AS SELECT * FROM v_pgfirstaid;
-SELECT plan(24);
+SELECT plan(26);
 
 SELECT ok((SELECT count(*) >= 0 FROM _pgfa_func_results), 'pg_firstAid() executes');
 SELECT ok((SELECT count(*) >= 0 FROM _pgfa_view_results), 'v_pgfirstaid executes');
@@ -60,6 +60,15 @@ SELECT ok(
 SELECT ok(
     (SELECT count(*) >= 1 FROM _pgfa_view_results WHERE check_name = 'Transaction ID Wraparound Risk'),
     'View executes Transaction ID Wraparound Risk check'
+);
+
+SELECT ok(
+    (SELECT count(*) <= 10 FROM _pgfa_func_results WHERE check_name = 'Autovacuum Priority'),
+    'Function limits autovacuum priority results to ten relations'
+);
+SELECT ok(
+    (SELECT count(*) <= 10 FROM _pgfa_view_results WHERE check_name = 'Autovacuum Priority'),
+    'View limits autovacuum priority results to ten relations'
 );
 
 SELECT ok(
