@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import socket
+import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
@@ -528,7 +532,8 @@ def test_autovacuum_priority_report(
                 GRANT USAGE ON SCHEMA priority_fixture TO priority_fixture_reader;
                 GRANT pg_monitor, pg_read_server_files TO priority_fixture_reader;
                 GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text),
-                    pg_catalog.pg_stat_file(text) TO priority_fixture_reader;
+                    pg_catalog.pg_stat_file(text),
+                    pg_catalog.pg_stat_file(text, boolean) TO priority_fixture_reader;
             """)
             if installer != "pgFirstAid.sql":
                 cur.execute("GRANT SELECT ON v_pgfirstaid TO priority_fixture_reader")
@@ -822,3 +827,225 @@ def test_idle_connection_prompt_keeps_its_actual_database_and_backend(
     assert "backend_start: 2026-01-03 04:05:06" in row["current_value"]
     assert json.dumps(row["object_name"]) in row["agent_prompt"]
     assert json.dumps(row["current_value"]) in row["agent_prompt"]
+
+
+def _postgres_server_bin_dir() -> Path | None:
+    candidates: list[Path] = []
+    for name in ("initdb", "pg_ctl"):
+        found = shutil.which(name)
+        if found is not None:
+            candidates.append(Path(found).resolve().parent)
+    candidates.extend(sorted(Path("/usr/lib/postgresql").glob("*/bin"), reverse=True))
+    for candidate in candidates:
+        if (candidate / "initdb").is_file() and (candidate / "pg_ctl").is_file():
+            return candidate
+    return None
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@pytest.fixture(scope="module")
+def log_directory_cluster(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[str, int, str, Path]]:
+    bin_dir = _postgres_server_bin_dir()
+    if bin_dir is None:
+        pytest.skip("PostgreSQL server binaries (initdb, pg_ctl) are required")
+    base = tmp_path_factory.mktemp("pgfa_logdir")
+    data_dir = base / "data"
+    sock_dir = base / "sock"
+    sock_dir.mkdir()
+    port = _free_tcp_port()
+    user = "pgfa_super"
+    subprocess.run(
+        [
+            str(bin_dir / "initdb"),
+            "-D",
+            str(data_dir),
+            "-U",
+            user,
+            "--no-locale",
+            "--encoding=UTF8",
+            "-A",
+            "trust",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    options = (
+        f"-c listen_addresses='' -k {sock_dir} -p {port} -c timezone=UTC "
+        "-c logging_collector=off"
+    )
+    subprocess.run(
+        [
+            str(bin_dir / "pg_ctl"),
+            "-D",
+            str(data_dir),
+            "-l",
+            str(base / "postgres.log"),
+            "-o",
+            options,
+            "-w",
+            "start",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        yield str(sock_dir), port, user, data_dir
+    finally:
+        subprocess.run(
+            [str(bin_dir / "pg_ctl"), "-D", str(data_dir), "-m", "fast", "-w", "stop"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+
+def _connect_isolated_schema(
+    cluster: tuple[str, int, str, Path], schema: str
+) -> PgConnection:
+    host, port, user, _ = cluster
+    conn = psycopg2.connect(host=host, port=port, user=user, dbname="postgres")
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        cur.execute(
+            sql.SQL("SET search_path TO {}, public, pg_catalog").format(
+                sql.Identifier(schema)
+            )
+        )
+    return conn
+
+
+def _assert_unavailable_log_size(rows: list[dict[str, str]]) -> None:
+    log_rows = [
+        row for row in rows if row["check_name"] == "Size of ALL Logfiles combined"
+    ]
+    assert len(log_rows) == 1
+    row = log_rows[0]
+    assert row["severity"] == "INFO"
+    assert "log directory unavailable" in row["current_value"].lower()
+    assert "journalctl" in row["recommended_action"]
+
+
+def _wait_for_log_directory_setting(conn: PgConnection, expected: str) -> None:
+    deadline = time.monotonic() + 10
+    with conn.cursor() as cur:
+        while time.monotonic() < deadline:
+            cur.execute("SELECT pg_reload_conf()")
+            cur.execute("SHOW log_directory")
+            if cur.fetchone() == (expected,):
+                return
+            time.sleep(0.1)
+    raise AssertionError(f"log_directory did not reload to {expected!r}")
+
+
+@pytest.mark.parametrize("installer", INSTALLERS)
+def test_log_size_check_handles_missing_log_directory(
+    log_directory_cluster: tuple[str, int, str, Path], installer: str,
+) -> None:
+    schema = f"log_missing_{uuid4().hex[:8]}"
+    conn = _connect_isolated_schema(log_directory_cluster, schema)
+    role = f"log_reader_{uuid4().hex[:8]}"
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SHOW logging_collector")
+            assert cur.fetchone() == ("off",)
+            assert not (log_directory_cluster[3] / "log").exists()
+            cur.execute((ROOT / installer).read_text())
+            rows = report_rows(conn, installer)
+            assert any(r["check_name"] == "PostgreSQL Version" for r in rows)
+            if installer == "view_pgFirstAid_managed.sql":
+                log_rows = [
+                    r for r in rows
+                    if r["check_name"] == "Size of ALL Logfiles combined"
+                ]
+                assert len(log_rows) == 1
+            else:
+                _assert_unavailable_log_size(rows)
+            cur.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(sql.Identifier(role)))
+            cur.execute(
+                sql.SQL("GRANT pg_read_server_files, pg_monitor TO {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+                    sql.Identifier(schema), sql.Identifier(role)
+                )
+            )
+            cur.execute(
+                sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text), "
+                    "pg_catalog.pg_stat_file(text), "
+                    "pg_catalog.pg_stat_file(text, boolean) TO {}"
+                ).format(sql.Identifier(role))
+            )
+            if installer == "pgFirstAid.sql":
+                cur.execute(
+                    sql.SQL("GRANT EXECUTE ON FUNCTION pg_firstaid() TO {}").format(
+                        sql.Identifier(role)
+                    )
+                )
+            else:
+                cur.execute(
+                    sql.SQL("GRANT SELECT ON v_pgfirstaid TO {}").format(
+                        sql.Identifier(role)
+                    )
+                )
+        reader_conn = psycopg2.connect(
+            host=log_directory_cluster[0],
+            port=log_directory_cluster[1],
+            user=log_directory_cluster[2],
+            dbname="postgres",
+        )
+        reader_conn.autocommit = True
+        try:
+            with reader_conn.cursor() as cur:
+                cur.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
+                cur.execute(
+                    sql.SQL("SET search_path TO {}, public, pg_catalog").format(
+                        sql.Identifier(schema)
+                    )
+                )
+            reader_rows = report_rows(reader_conn, installer)
+        finally:
+            reader_conn.close()
+        if installer != "view_pgFirstAid_managed.sql":
+            _assert_unavailable_log_size(reader_rows)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("installer", ["pgFirstAid.sql", "view_pgFirstAid.sql"])
+def test_log_size_check_handles_non_directory_log_path(
+    log_directory_cluster: tuple[str, int, str, Path], installer: str,
+) -> None:
+    schema = f"log_file_{uuid4().hex[:8]}"
+    conn = _connect_isolated_schema(log_directory_cluster, schema)
+    file_path = log_directory_cluster[3] / f"not-a-directory-{uuid4().hex[:8]}"
+    file_path.write_text("not a directory")
+    try:
+        with conn.cursor() as cur:
+            cur.execute((ROOT / installer).read_text())
+            cur.execute(
+                sql.SQL("ALTER SYSTEM SET log_directory = {}").format(
+                    sql.Literal(str(file_path))
+                )
+            )
+        _wait_for_log_directory_setting(conn, str(file_path))
+        rows = report_rows(conn, installer)
+        assert any(r["check_name"] == "PostgreSQL Version" for r in rows)
+        _assert_unavailable_log_size(rows)
+    finally:
+        with conn.cursor() as cur:
+            cur.execute("ALTER SYSTEM RESET log_directory")
+        _wait_for_log_directory_setting(conn, "log")
+        conn.close()

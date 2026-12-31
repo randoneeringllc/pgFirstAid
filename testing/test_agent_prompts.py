@@ -475,7 +475,8 @@ def test_restricted_readers_need_an_explicit_prompt_helper_grant(
         cur.execute(
             sql.SQL(
                 "GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text), "
-                "pg_catalog.pg_stat_file(text) TO {}"
+                "pg_catalog.pg_stat_file(text), "
+                "pg_catalog.pg_stat_file(text, boolean) TO {}"
             ).format(sql.Identifier(reader))
         )
         for helper in [

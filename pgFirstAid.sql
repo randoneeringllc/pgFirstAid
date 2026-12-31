@@ -2495,11 +2495,13 @@ from
 begin
 	with ls as (
 select
-		ROUND(sum(stat.size) / (1024.0 * 1024.0), 2) || ' MB' as size_mb
+		coalesce(ROUND(sum(stat.size) / (1024.0 * 1024.0), 2), 0.00) || ' MB' as size_mb
 from
 		pg_ls_dir(current_setting('log_directory')) as logs
 cross join lateral
-		 pg_stat_file(current_setting('log_directory') || '/' || logs) as stat)
+		 pg_stat_file(current_setting('log_directory') || '/' || logs, true) as stat
+where
+		stat.size is not null)
 	insert
 		into
 		health_results
@@ -2536,6 +2538,20 @@ when insufficient_privilege then
  For GCP Cloud SQL: https://docs.cloud.google.com/sql/docs/postgres/logging /
  For Azure Database for PostgreSQL: https://learn.microsoft.com/en-us/cli/azure/postgres/flexible-server/server-logs?view=azure-cli-latest
  ' as documentation_link,
+			5 as severity_order;
+when undefined_file or wrong_object_type then
+		insert
+		into
+		health_results
+		select
+			'INFO' as severity,
+			'System Info' as category,
+			'Size of ALL Logfiles combined' as check_name,
+			'System' as object_name,
+			'PostgreSQL is not writing logs to log_directory (for example, systemd/journald captures stderr, or logging_collector is off), so log file size cannot be measured from SQL.' as issue_description,
+			'Log directory unavailable: ' || current_setting('log_directory') as current_value,
+			'On NixOS or other systemd hosts, check logs with journalctl -u postgresql and journal disk usage with journalctl --disk-usage. To write file logs instead, set logging_collector = on (requires restart) and configure log_rotation_age and log_rotation_size.' as recommended_action,
+			'https://www.postgresql.org/docs/current/runtime-config-logging.html' as documentation_link,
 			5 as severity_order;
 end;
 -- HIGH: Known CVEs affecting the running PostgreSQL version. Curated from
