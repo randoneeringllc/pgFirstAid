@@ -2493,32 +2493,53 @@ from
 	ld;
 -- INFO: Log File(s) Size(s)
 begin
-	with ls as (
-select
-		ROUND(sum(stat.size) / (1024.0 * 1024.0), 2) || ' MB' as size_mb
-from
-		pg_ls_dir(current_setting('log_directory')) as logs
-cross join lateral
-		 pg_stat_file(current_setting('log_directory') || '/' || logs) as stat)
-	insert
-		into
-		health_results
-	select
-		'INFO' as severity,
-		'System Info' as category,
-		'Size of ALL Logfiles combined' as check_name,
-		'System' as object_name,
-		'Monitoring your logfile size will prevent from filling up storage (or expanding your storage in cloud managed). This can also lead to the server cashing when the logfile cannot be saved.' as issue_description,
-		ls.size_mb as current_value,
-		'Set log_rotation_age and size for proper rotation of log files. This will prevent runaway log sizes.' as recommended_action,
-		'For self-hosting:https://www.postgresql.org/docs/current/runtime-config-logging.html /
+	<<log_size_calc>> declare
+		log_dir text := current_setting('log_directory');
+		entry_name text;
+		file_size bigint;
+		total_size numeric := 0;
+		size_mb text;
+	begin
+		begin
+			for entry_name in select pg_ls_dir(log_dir) loop
+				begin
+					select stat.size into file_size
+					from pg_stat_file(log_dir || '/' || entry_name) as stat;
+					if file_size is not null then
+						total_size := total_size + file_size;
+					end if;
+				exception
+					when undefined_file or wrong_object_type then
+						null;
+				end;
+			end loop;
+			size_mb := round(total_size / (1024.0 * 1024.0), 2) || ' MB';
+		exception
+			when undefined_file or wrong_object_type then
+				size_mb := null;
+		end;
+		insert
+			into
+			health_results
+		select
+			'INFO' as severity,
+			'System Info' as category,
+			'Size of ALL Logfiles combined' as check_name,
+			'System' as object_name,
+			case when size_mb is not null then 'Monitoring your logfile size will prevent from filling up storage (or expanding your storage in cloud managed). This can also lead to the server cashing when the logfile cannot be saved.' else 'Log directory is unavailable on the server filesystem, so log file size cannot be measured from SQL (for example, journald logging on NixOS or systemd hosts, or an invalid log_directory path).' end as issue_description,
+			coalesce(size_mb, 'Log directory unavailable: ' || log_dir) as current_value,
+			case
+				when size_mb is not null then 'Set log_rotation_age and size for proper rotation of log files. This will prevent runaway log sizes.'
+				when current_setting('logging_collector') = 'off' then 'On NixOS or other systemd hosts, check logs with journalctl -u postgresql and journal disk usage with journalctl --disk-usage. To write file logs instead, set logging_collector = on (requires restart) and configure log_rotation_age and log_rotation_size.'
+				else 'logging_collector is on but log_directory cannot be listed. Check that the log_directory path exists, is a directory, and is accessible to the postgres OS user, and check journalctl -u postgresql for logging collector errors.'
+			end as recommended_action,
+			case when size_mb is not null then 'For self-hosting:https://www.postgresql.org/docs/current/runtime-config-logging.html /
 	 For AWS Aurora/RDS: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_LogAccess.Concepts.PostgreSQL.overview.parameter-groups.html /
 	 For GCP Cloud SQL: https://docs.cloud.google.com/sql/docs/postgres/flags /
 	 For Azure Database for PostgreSQL: https://learn.microsoft.com/en-us/azure/postgresql/flexible-server/concepts-server-parameters
-	 ' as documentation_link,
-		5 as severity_order
-from
-		ls;
+	 ' else 'https://www.postgresql.org/docs/current/runtime-config-logging.html' end as documentation_link,
+			5 as severity_order;
+	end log_size_calc;
 exception
 when insufficient_privilege then
 		insert
